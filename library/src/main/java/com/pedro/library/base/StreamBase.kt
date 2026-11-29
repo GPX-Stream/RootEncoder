@@ -118,8 +118,11 @@ abstract class StreamBase(
   }
   // GPX R69 — a thread of its own: a codec thread waiting on lifecycleLock would stall a stop that
   // holds it and joins that thread. The thread is created with the first fault; release() shuts it
-  // down.
-  private var recoveryExecutor: Executor =
+  // down, and startSources makes a new one for an instance used again.
+  @Volatile
+  private var recoveryExecutor: Executor = newRecoveryExecutor()
+
+  private fun newRecoveryExecutor(): Executor =
     Executors.newSingleThreadExecutor { Thread(it, "GPX encoder recovery") }
 
   // GPX R69 — see setEncoderRecoveryListener.
@@ -935,6 +938,10 @@ abstract class StreamBase(
   // concurrent bring-up, teardown or re-prepare on the other thread.
   private fun startSources() = synchronized(lifecycleLock) {
     if (sourcesRunning) return
+    // GPX R69 — see recoveryExecutor.
+    if ((recoveryExecutor as? ExecutorService)?.isShutdown == true) {
+      recoveryExecutor = newRecoveryExecutor()
+    }
     sourcesRunning = true
     try {
       // GPX R45 — lifecycleLock is already held here; startVideoSourceIfNeeded() takes
@@ -1143,7 +1150,7 @@ abstract class StreamBase(
   /**
    * GPX R69 — each step on its own, so one that throws does not skip the other. stop(false) leaves
    * the timestamp baseline for a later in-place re-prepare. After a restart whose prepare answered
-   * false the baseline is already reset, by that prepare's own stop().
+   * false the baseline may already be reset, by that prepare's own stop().
    */
   private fun stopFaultedEncoder(which: RecoveredEncoder, encoder: BaseEncoder) {
     runCatching { detachEncoderSurface(which) }

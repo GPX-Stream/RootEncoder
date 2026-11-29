@@ -1481,8 +1481,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       7. *Safe callers* (`VideoEncoder`). `requestKeyframe` and `setVideoBitrateOnFly` read the codec
          and parameter sets once, because a recovery clears them on another thread.
       8. *Bitrate.* One set while the encoder is stopped is kept. A replay (`reset()`, the no-arg and
-         profile-level prepares) no longer writes the stored bitrate back, and `onCodecStarted`
-         applies one set between the configure and the start.
+         profile-level prepares) no longer writes the stored bitrate back. `onCodecStarted` applies the
+         stored value after each start, and one lock makes the last apply carry the latest value.
       9. *Crashed codec.* `stop()` releases a codec whose `stop()` threw. Before, it was dropped
          unreleased, which may keep the hardware encoder from its replacement (inferred).
       10. *Attach* (`GlStreamInterface`). A failed encoder surface attach is logged. The task's
@@ -1490,11 +1490,14 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Limits.** "Restarted" does not prove pictures reach the new surface: the graphics thread
       attaches it later. Creating a codec inside the lock can hang if the codec service is wedged,
       and stops then wait behind it. After a recovery whose prepare answered false, the timestamp
-      baseline is reset, which matters to a caller that re-prepares that encoder in place (the audio
-      encoder counts from it).
-      **Tests.** `StreamBaseEncoderRecoveryTest`, written first against an API with no behaviour: 21
-      of its tests failed there. `gradlew clean assembleDebug test --continue` on the Windows build
-      machine passed: 515 tests, 0 failures, 0 skipped. A real codec crash, the recoverable branch and
+      baseline may be reset, which matters to a caller that re-prepares that encoder in place (the
+      audio encoder counts from it). The tries are re-armed by `start(long)` and not by `restart()`,
+      so an in-place re-prepare after a give-up starts with them spent. A stop that overlaps a
+      recovery can be reported as restart failed (by reading, not run).
+      **Tests.** `StreamBaseEncoderRecoveryTest`, its first version written against an API with no
+      behaviour: 21 tests failed there. The tests stand in for `reset()`, so no test runs a real
+      restart. `gradlew clean assembleDebug test --continue` on the Windows build
+      machine passed: 517 tests, 0 failures, 0 skipped. A real codec crash, the recoverable branch and
       the codec's error report are covered by unit tests only. Not bench-verified. For the bench: the
       consumer's forced-crash rows (stream and record encoder, with and without a recording), four
       crashes close together, and a crash followed at once by a stream stop.

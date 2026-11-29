@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.os.Build
 import android.os.SystemClock
 import android.view.Surface
+import com.pedro.common.VideoCodec
 import com.pedro.encoder.BaseEncoder
 import com.pedro.encoder.CodecErrorCallback
 import com.pedro.encoder.EncoderRecoveryOwner
@@ -34,6 +35,7 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
@@ -528,10 +530,7 @@ class StreamBaseEncoderRecoveryTest {
     setSdk(34)
     val rig = Rig(VideoEncoder(mock()))
     val encoder = rig.encoder
-    // Configured at one bitrate, not yet started, and then asked for another.
-    val configured = VideoEncoder::class.java.getDeclaredField("configuredBitRate")
-    configured.isAccessible = true
-    configured.set(encoder, 2_000_000)
+    // Configured, not yet started, and then asked for another bitrate.
     encoder.setBase("running", false)
     encoder.setVideoBitrateOnFly(5_000_000)
     verify(rig.codec, never()).setParameters(any())
@@ -543,7 +542,38 @@ class StreamBaseEncoderRecoveryTest {
     val order = Mockito.inOrder(rig.codec)
     order.verify(rig.codec).start()
     order.verify(rig.codec).setParameters(any())
-    assertEquals(5_000_000, configured.get(encoder))
+    assertEquals(5_000_000, encoder.bitRate)
+  }
+
+  @Test
+  fun `a record encoder recovery drops a codec claim the replay does not match`() {
+    val stream = newStream()
+    stream.set("recordCodecPrepared", VideoCodec.H265)
+    record.value.fault()
+
+    held.run()
+
+    assertNull(stream.get("recordCodecPrepared"))
+  }
+
+  @Test
+  fun `sources started after a release get a recovery thread again`() {
+    val stream = newStream()
+    val shut = Executors.newSingleThreadExecutor().also { it.shutdown() }
+    stream.set("recoveryExecutor", shut)
+    stream.set("sourcesRunning", false)
+    stream.set("streamClock", StreamClock())
+    listOf(video.value.encoder, record.value.encoder, audio.value.encoder).forEach {
+      Mockito.doNothing().whenever(it).start(Mockito.anyLong())
+    }
+
+    val startSources = StreamBase::class.java.getDeclaredMethod("startSources")
+    startSources.isAccessible = true
+    startSources.invoke(stream)
+
+    val replaced = stream.get("recoveryExecutor") as ExecutorService
+    assertFalse(replaced.isShutdown)
+    replaced.shutdown()
   }
 
   @Test
