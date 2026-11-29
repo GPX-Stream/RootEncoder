@@ -308,3 +308,7 @@ on the bench:
 **R68 (2026-11-28): the Ktor UDP socket reports a numeric sender address**, which is the text
 R53's source filter compares. The record, with its build result and bench watch item, is in
 `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R69 (gpxstream-app #1178): an encoder that restarts itself is given a picture again.** The record,
+with its build result and bench list, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+

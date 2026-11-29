@@ -300,7 +300,12 @@ class GlStreamInterface(private val context: Context): OnFrameAvailableListener,
     executor?.submit {
       if (surfaceManager.isReady) {
         surfaceManagerEncoder.release()
-        surfaceManagerEncoder.eglSetup(surface, surfaceManager)
+        // GPX R69 — nothing reads this task's result, so a failed attach is logged here.
+        try {
+          surfaceManagerEncoder.eglSetup(surface, surfaceManager)
+        } catch (e: RuntimeException) {
+          Log.e("GlStreamInterface", "attaching the stream encoder surface failed", e)
+        }
       }
     }
   }
@@ -315,7 +320,12 @@ class GlStreamInterface(private val context: Context): OnFrameAvailableListener,
     executor?.submit {
       if (surfaceManager.isReady) {
         surfaceManagerEncoderRecord.release()
-        surfaceManagerEncoderRecord.eglSetup(surface, surfaceManager)
+        // GPX R69 — nothing reads this task's result, so a failed attach is logged here.
+        try {
+          surfaceManagerEncoderRecord.eglSetup(surface, surfaceManager)
+        } catch (e: RuntimeException) {
+          Log.e("GlStreamInterface", "attaching the record encoder surface failed", e)
+        }
       }
     }
   }
