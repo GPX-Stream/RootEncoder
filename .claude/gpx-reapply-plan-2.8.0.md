@@ -1450,6 +1450,56 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       bench: a WHIP publish to the Millicast ingest.
       Markers: `git grep -n "GPX R68"`.
 
+- [x] R69 — an encoder that restarts itself gets a picture again (gpxstream-app #1178; fork edits
+      approved by Andy 2026-11-26 through 2026-12-03; design `gpxstream-app`
+      `docs/design/1178_encoder_self_restart.md`, Part 2)
+      **The bug.** `BaseEncoder.reloadCodec` restarted a crashed video encoder on the codec's own
+      thread. The restart made a new input surface and nothing gave it to the graphics layer, which
+      kept drawing into the released one. It was reproduced on the consumer's bench PDT on
+      2026-11-28 with a forced crash: no picture until the stream or recording was stopped, and with
+      a recording running a stream could not reconnect (`sps or pps is null`). The restart also held
+      no lock, and a `codec.start()` that threw there was uncaught.
+      **What changed, each with its reason.**
+      1. *Hand-off* (`BaseEncoder`, new `EncoderRecoveryOwner` and `EncoderFault`). With an owner,
+         the codec thread only reports the fault. A thread that waits for `lifecycleLock` there would
+         stall a stop that holds the lock and joins it. Faults of one codec count once while its
+         recovery is pending. With no owner, restart and stop behave as upstream.
+      2. *Owner* (`StreamBase`). A recovery thread takes `lifecycleLock`, drops out if the sources
+         are down or the encoder was stopped since the fault, then removes the surface, calls
+         `reset()` and adds the new surface. Anything thrown is caught, and the encoder is left
+         stopped with its surface removed.
+      3. *Tries.* The 3 tries in 30 s stay as upstream's named constants; they are not settings. With
+         an owner, a recoverable `CodecException` spends one too.
+      4. *One lock.* `prepareVideo`, `prepareAudio`, `resetVideoEncoder`, `resetAudioEncoder`,
+         `applyVideoRecCodec` and `release()`'s teardown now run under `lifecycleLock`.
+         `startPreview` and `stopPreview` stay outside it.
+      5. *The codec's own error report* (`MediaCodec.Callback.onError`) goes into the same recovery
+         unless it is transient. Before, nothing restarted.
+      6. *Report.* `StreamBase.setEncoderRecoveryListener` names the encoder (stream video, record
+         video, audio), the outcome (restarted, restart failed, gave up) and the cause. The older
+         error callback cannot, because both video encoders report `VIDEO_CODEC`.
+      7. *Safe callers* (`VideoEncoder`). `requestKeyframe` and `setVideoBitrateOnFly` read the codec
+         and parameter sets once, because a recovery clears them on another thread.
+      8. *Bitrate.* One set while the encoder is stopped is kept. A replay (`reset()`, the no-arg and
+         profile-level prepares) no longer writes the stored bitrate back, and `onCodecStarted`
+         applies one set between the configure and the start.
+      9. *Crashed codec.* `stop()` releases a codec whose `stop()` threw. Before, it was dropped
+         unreleased, which may keep the hardware encoder from its replacement (inferred).
+      10. *Attach* (`GlStreamInterface`). A failed encoder surface attach is logged. The task's
+          result is not read, so it was silent.
+      **Limits.** "Restarted" does not prove pictures reach the new surface: the graphics thread
+      attaches it later. Creating a codec inside the lock can hang if the codec service is wedged,
+      and stops then wait behind it. After a recovery whose prepare answered false, the timestamp
+      baseline is reset, which matters to a caller that re-prepares that encoder in place (the audio
+      encoder counts from it).
+      **Tests.** `StreamBaseEncoderRecoveryTest`, written first against an API with no behaviour: 21
+      of its tests failed there. `gradlew clean assembleDebug test --continue` on the Windows build
+      machine passed: 515 tests, 0 failures, 0 skipped. A real codec crash, the recoverable branch and
+      the codec's error report are covered by unit tests only. Not bench-verified. For the bench: the
+      consumer's forced-crash rows (stream and record encoder, with and without a recording), four
+      crashes close together, and a crash followed at once by a stream stop.
+      Markers: `git grep -n "GPX R69"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

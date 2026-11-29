@@ -525,6 +525,7 @@ class StreamBaseEncoderRecoveryTest {
 
   @Test
   fun `a bitrate set between configure and start reaches the started codec`() {
+    setSdk(34)
     val rig = Rig(VideoEncoder(mock()))
     val encoder = rig.encoder
     // Configured at one bitrate, not yet started, and then asked for another.

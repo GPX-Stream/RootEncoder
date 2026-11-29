@@ -53,9 +53,13 @@ public class VideoEncoder extends BaseEncoder implements GetCameraData {
 
   private final GetVideoData getVideoData;
   private volatile boolean spsPpsSetted = false;
+  // GPX R69 — the bitrate the current codec was configured with or last told. See onCodecStarted.
+  private volatile int configuredBitRate;
   private boolean forceKey = false;
   //video data necessary to send after requestKeyframe.
-  private ByteBuffer oldSps, oldPps, oldVps;
+  // GPX R69 — volatile: a restart clears these on the recovery thread while requestKeyframe reads
+  // them on another.
+  private volatile ByteBuffer oldSps, oldPps, oldVps;
 
   //surface to buffer encoder
   private Surface inputSurface;
@@ -63,7 +67,8 @@ public class VideoEncoder extends BaseEncoder implements GetCameraData {
   private int width = 640;
   private int height = 480;
   private int fps = 30;
-  private int bitRate = 1200 * 1024; //in kbps
+  // GPX R69 — volatile: set by the caller, read by a restart on the recovery thread.
+  private volatile int bitRate = 1200 * 1024; //in kbps
   private int rotation = 90;
   private int iFrameInterval = 2;
   private long firstTimestamp = 0;
@@ -144,6 +149,14 @@ public class VideoEncoder extends BaseEncoder implements GetCameraData {
     this.formatVideoEncoder = formatVideoEncoder;
     this.profile = profile;
     this.level = level;
+    return prepareStored();
+  }
+
+  /**
+   * GPX R69 — prepare from the stored values, writing none of them. A replay that passed the stored
+   * bitrate back in as an argument could overwrite one set while it ran.
+   */
+  private boolean prepareStored() {
     isBufferMode = true;
     MediaCodecInfo encoder = chooseEncoder(type.getMime());
     try {
@@ -270,7 +283,10 @@ public class VideoEncoder extends BaseEncoder implements GetCameraData {
     videoFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT,
         this.formatVideoEncoder.getFormatCodec());
     videoFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 0);
-    videoFormat.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
+    // GPX R69 — read once, so configuredBitRate names what this format holds.
+    int requestedBitRate = bitRate;
+    videoFormat.setInteger(MediaFormat.KEY_BIT_RATE, requestedBitRate);
+    configuredBitRate = requestedBitRate;
     videoFormat.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
     videoFormat.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameInterval);
     //Set CBR mode if supported by encoder.
@@ -344,8 +360,8 @@ public class VideoEncoder extends BaseEncoder implements GetCameraData {
   @Override
   public boolean reset() {
     stop(false);
-    boolean result = prepareVideoEncoder(width, height, fps, bitRate, rotation, iFrameInterval, formatVideoEncoder,
-        profile, level);
+    // GPX R69 — see prepareStored.
+    boolean result = prepareStored();
     if (!result) return false;
     restart();
     return true;
@@ -370,8 +386,9 @@ public class VideoEncoder extends BaseEncoder implements GetCameraData {
    * Prepare encoder with default parameters
    */
   public boolean prepareVideoEncoder() {
-    return prepareVideoEncoder(width, height, fps, bitRate, rotation, iFrameInterval,
-        formatVideoEncoder, profile, level);
+    // GPX R69 — see prepareStored.
+    if (prepared) stop();
+    return prepareStored();
   }
 
   /**
@@ -387,33 +404,61 @@ public class VideoEncoder extends BaseEncoder implements GetCameraData {
    * {@code type} immediately before calling it.
    */
   public boolean prepareVideoEncoder(int profile, int level) {
-    return prepareVideoEncoder(width, height, fps, bitRate, rotation, iFrameInterval,
-        formatVideoEncoder, profile, level);
+    // GPX R69 — see prepareStored.
+    if (prepared) stop();
+    this.profile = profile;
+    this.level = level;
+    return prepareStored();
   }
 
   @RequiresApi(api = Build.VERSION_CODES.KITKAT)
   public void setVideoBitrateOnFly(int bitrate) {
-    if (isRunning()) {
-      this.bitRate = bitrate;
-      Bundle bundle = new Bundle();
-      bundle.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate);
-      try {
-        codec.setParameters(bundle);
-      } catch (IllegalStateException e) {
-        Log.e(TAG, "encoder need be running", e);
-      }
+    // GPX R69 — kept while stopped too, so the next restart or re-prepare uses it. Stored before the
+    // running check, so a start that this call misses reads it in onCodecStarted.
+    this.bitRate = bitrate;
+    if (isRunning()) applyBitrate(bitrate);
+  }
+
+  // GPX R69 — the codec is read once: a restart on another thread can null the field.
+  @RequiresApi(api = Build.VERSION_CODES.KITKAT)
+  private void applyBitrate(int bitrate) {
+    MediaCodec current = codec;
+    if (current == null) return;
+    Bundle bundle = new Bundle();
+    bundle.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrate);
+    try {
+      current.setParameters(bundle);
+      configuredBitRate = bitrate;
+    } catch (IllegalStateException e) {
+      Log.e(TAG, "encoder need be running", e);
+    }
+  }
+
+  // GPX R69 — a bitrate set after the configure and before the start reaches the codec here.
+  @Override
+  protected void onCodecStarted() {
+    int wanted = bitRate;
+    if (wanted != configuredBitRate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+      applyBitrate(wanted);
     }
   }
 
   @RequiresApi(api = Build.VERSION_CODES.KITKAT)
   public void requestKeyframe() {
     if (isRunning()) {
-      if (spsPpsSetted && oldSps != null) {
+      // GPX R69 — each is read once, because a restart can clear them on another thread. The SPS is
+      // read last: stopImp clears it first, so a non-null SPS means the other two were read whole.
+      MediaCodec current = codec;
+      ByteBuffer pps = oldPps;
+      ByteBuffer vps = oldVps;
+      ByteBuffer sps = oldSps;
+      if (spsPpsSetted && sps != null) {
+        if (current == null) return;
         Bundle bundle = new Bundle();
         bundle.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
         try {
-          codec.setParameters(bundle);
-          getVideoData.onVideoInfo(oldSps, oldPps, oldVps);
+          current.setParameters(bundle);
+          getVideoData.onVideoInfo(sps, pps, vps);
         } catch (IllegalStateException e) {
           Log.e(TAG, "encoder need be running", e);
         }

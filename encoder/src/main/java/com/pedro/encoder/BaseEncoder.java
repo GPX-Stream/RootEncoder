@@ -39,6 +39,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Created by pedro on 18/09/19.
@@ -70,9 +71,15 @@ public abstract class BaseEncoder implements EncoderCallback {
   protected boolean shouldReset = true;
   private long lastResetTimeMs = 0;
   private int resetAttempts = 0;
-  // GPX R19 — volatile because isPrepared() is read from app threads while this is written on the
-  // codec-callback thread by the reloadCodec -> reset() recovery path. A stale true reading there
-  // would wave through a caller that concluded nothing needs re-preparing.
+  // GPX R69 — see setRecoveryOwner. runCount counts stops. pendingFault is the fault whose recovery
+  // has not ended, guarded by faultLock.
+  private volatile EncoderRecoveryOwner recoveryOwner;
+  private final AtomicLong runCount = new AtomicLong();
+  private final Object faultLock = new Object();
+  private EncoderFault pendingFault;
+  // GPX R19 — volatile because isPrepared() is read from app threads while this is written by a
+  // reset(), on the recovery owner's thread (R69) or, with no owner, on the codec-callback thread. A
+  // stale true reading there would wave through a caller that concluded nothing needs re-preparing.
   protected volatile boolean prepared = false;
   private Handler handler;
   private CodecErrorCallback encoderErrorCallback;
@@ -80,7 +87,35 @@ public abstract class BaseEncoder implements EncoderCallback {
   protected CodecUtil.CodecTypeError typeError;
   protected TimestampMode timestampMode = TimestampMode.CLOCK;
 
+  /**
+   * GPX R69 — hand this encoder's faults to {@code owner} instead of restarting or stopping on the
+   * codec thread. Null, the default, keeps upstream's handling. Set it before the first start.
+   */
   public void setRecoveryOwner(EncoderRecoveryOwner owner) {
+    this.recoveryOwner = owner;
+  }
+
+  /**
+   * GPX R69 — true while the encoder still holds the codec that raised {@code fault} and has not been
+   * stopped since. A stop, a release or a re-prepare that got there first makes it false.
+   */
+  public boolean isCurrentFault(EncoderFault fault) {
+    return fault.getRunCount() == runCount.get() && fault.getCodec() == codec;
+  }
+
+  /**
+   * GPX R69 — whether {@code fault} may be answered with a restart. Spends one of the tries, so call
+   * it once per recovery.
+   */
+  public boolean allowRestart(EncoderFault fault) {
+    return fault.getRestartAllowed() && canReset();
+  }
+
+  /** GPX R69 — the recovery of {@code fault} is over, however it ended. */
+  public void endRecovery(EncoderFault fault) {
+    synchronized (faultLock) {
+      if (pendingFault == fault) pendingFault = null;
+    }
   }
 
   public void setEncoderErrorCallback(CodecErrorCallback encoderErrorCallback) {
@@ -155,7 +190,7 @@ public abstract class BaseEncoder implements EncoderCallback {
         handlerThread.quit();
       }
       // Never join this thread from itself. In async mode MediaCodec.Callback runs on handlerThread,
-      // so the codec-crash recovery path (onOutputBufferAvailable -> reloadCodec -> reset ->
+      // so with no recovery owner (R69) the codec-crash recovery path (onOutputBufferAvailable -> reloadCodec -> reset ->
       // prepareVideoEncoder -> setCallback) arrives here already executing on the thread being
       // joined; it cannot exit while blocked on itself, so the join would burn its full timeout on
       // every recovery. The looper is quit above, so the thread exits once the callback unwinds.
@@ -173,6 +208,8 @@ public abstract class BaseEncoder implements EncoderCallback {
     if (type != AudioCodec.G711) {
       codec.start();
       codecStarted = true;
+      // GPX R69 — see onCodecStarted.
+      onCodecStarted();
     }
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || type == AudioCodec.G711) {
       executorService = Executors.newSingleThreadExecutor();
@@ -182,12 +219,18 @@ public abstract class BaseEncoder implements EncoderCallback {
             getDataFromEncoder();
           } catch (IllegalStateException e) {
             Log.i(TAG, "Encoding error", e);
-            new Thread(() -> reloadCodec(e), TAG + " recovery").start();
+            // GPX R69 — the codec is read here, so the fault names the one that threw.
+            MediaCodec faulted = codec;
+            new Thread(() -> reloadCodec(faulted, e), TAG + " recovery").start();
             return;
           }
         }
       });
     }
+  }
+
+  /** GPX R69 — runs right after {@code codec.start()}, on the thread that started it. */
+  protected void onCodecStarted() {
   }
 
   public abstract boolean reset();
@@ -202,17 +245,24 @@ public abstract class BaseEncoder implements EncoderCallback {
     return valid;
   }
 
-  private void reloadCodec(IllegalStateException e) {
+  private void reloadCodec(MediaCodec faultedCodec, IllegalStateException e) {
+    // GPX R69 — with an owner, a recoverable crash spends a try like any other.
+    EncoderRecoveryOwner owner = recoveryOwner;
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
       if (e instanceof MediaCodec.CodecException) {
         if (((MediaCodec.CodecException) e).isTransient()) {
           return;
         }
         if (((MediaCodec.CodecException) e).isRecoverable()) {
-          reset();
+          if (owner != null) handOff(owner, faultedCodec, e, false);
+          else reset();
           return;
         }
       }
+    }
+    if (owner != null) {
+      handOff(owner, faultedCodec, e, true);
+      return;
     }
     //Sometimes encoder crash, we will try recover it. Reset encoder a time if crash
     CodecErrorCallback callback = encoderErrorCallback;
@@ -223,6 +273,38 @@ public abstract class BaseEncoder implements EncoderCallback {
     } else {
       Log.e(TAG, typeError.name() + ". Encoder crashed, stopping it", e);
       stop();
+    }
+  }
+
+  /**
+   * GPX R69 — give a fault to the owner, once per codec: more faults of the same codec while its
+   * recovery is pending are dropped, so one bad codec cannot spend the tries in a burst. A fault of a
+   * codec that has been replaced or is being stopped is dropped too.
+   */
+  private void handOff(EncoderRecoveryOwner owner, MediaCodec faultedCodec, IllegalStateException e,
+      boolean askErrorCallback) {
+    EncoderFault fault;
+    synchronized (faultLock) {
+      long run = runCount.get();
+      if (!running || faultedCodec != codec) return;
+      EncoderFault pending = pendingFault;
+      if (pending != null && pending.getCodec() == faultedCodec && pending.getRunCount() == run) {
+        return;
+      }
+      fault = new EncoderFault(faultedCodec, run, e);
+      pendingFault = fault;
+    }
+    try {
+      CodecErrorCallback callback = encoderErrorCallback;
+      if (askErrorCallback && callback != null) {
+        fault.setRestartAllowed(callback.onEncodeError(typeError, e));
+      }
+      Log.e(TAG, typeError.name() + ". Encoder crashed, handing it to its owner", e);
+      owner.onEncoderFault(this, fault);
+    } catch (Throwable t) {
+      // Nothing may leave a codec callback. The mark is cleared so a later fault is not swallowed.
+      Log.e(TAG, "Encoder fault hand-off failed", t);
+      endRecovery(fault);
     }
   }
 
@@ -244,6 +326,9 @@ public abstract class BaseEncoder implements EncoderCallback {
       presentTimeUs = 0;
     }
     running = false;
+    // GPX R69 — see isCurrentFault. After running is cleared, so handOff never pairs the new count
+    // with a codec that is being stopped.
+    runCount.incrementAndGet();
     stopImp();
     if (handlerThread != null) {
       if (handlerThread.getLooper() != null) {
@@ -282,7 +367,15 @@ public abstract class BaseEncoder implements EncoderCallback {
       codec.release();
       codec = null;
     } catch (IllegalStateException | NullPointerException e) {
+      // GPX R69 — a crashed codec throws from stop(). Release it all the same, or it can hold the
+      // hardware encoder its replacement needs.
+      MediaCodec failed = codec;
       codec = null;
+      if (failed != null) {
+        try {
+          failed.release();
+        } catch (Exception ignored) { }
+      }
     }
     prepared = false;
     oldTimeStamp = 0L;
@@ -404,7 +497,7 @@ public abstract class BaseEncoder implements EncoderCallback {
           inputAvailable(mediaCodec, inBufferIndex);
         } catch (IllegalStateException e) {
           Log.i(TAG, "Encoding error", e);
-          reloadCodec(e);
+          reloadCodec(mediaCodec, e);
         }
       }
 
@@ -415,7 +508,7 @@ public abstract class BaseEncoder implements EncoderCallback {
           outputAvailable(mediaCodec, outBufferIndex, bufferInfo);
         } catch (IllegalStateException e) {
           Log.i(TAG, "Encoding error", e);
-          reloadCodec(e);
+          reloadCodec(mediaCodec, e);
         }
       }
 
@@ -424,6 +517,10 @@ public abstract class BaseEncoder implements EncoderCallback {
         Log.e(TAG, "Error", e);
         CodecErrorCallback callback = encoderErrorCallback;
         if (callback != null) callback.onCodecError(typeError, e);
+        // GPX R69 — the codec's own error report goes into the owner's recovery. With no owner it is
+        // only logged and passed on, as upstream.
+        EncoderRecoveryOwner owner = recoveryOwner;
+        if (owner != null && !e.isTransient()) handOff(owner, mediaCodec, e, false);
       }
 
       @Override

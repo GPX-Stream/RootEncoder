@@ -31,7 +31,9 @@ import com.pedro.common.AudioCodec
 import com.pedro.common.TimeUtils
 import com.pedro.common.VideoCodec
 import com.pedro.common.tryClear
+import com.pedro.encoder.BaseEncoder
 import com.pedro.encoder.CodecErrorCallback
+import com.pedro.encoder.EncoderFault
 import com.pedro.encoder.EncoderRecoveryOwner
 import com.pedro.encoder.Frame
 import com.pedro.encoder.TimestampMode
@@ -48,9 +50,12 @@ import com.pedro.encoder.video.GetVideoData
 import com.pedro.encoder.video.VideoEncoder
 import com.pedro.library.base.recording.RecordController
 import com.pedro.library.util.EncoderRecoveryListener
+import com.pedro.library.util.EncoderRecoveryOutcome
+import com.pedro.library.util.EncoderRecoveryReport
 import com.pedro.library.util.AndroidMuxerRecordController
 import com.pedro.library.util.FpsListener
 import com.pedro.library.util.PreviewCallback
+import com.pedro.library.util.RecoveredEncoder
 import com.pedro.library.util.StreamVideoFrameTiming
 import com.pedro.library.util.StreamVideoFrameTimingListener
 import com.pedro.library.util.streamclient.StreamBaseClient
@@ -58,6 +63,9 @@ import com.pedro.library.view.GlStreamInterface
 import com.pedro.library.view.preview.MultiPreviewConfig
 import java.nio.ByteBuffer
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.max
 
 
@@ -87,6 +95,8 @@ import kotlin.math.max
  *   keep running (gpxstream-app S8 gate, F2).
  * - **R66** — a caller-held timestamp origin ([setTimestampOrigin]), so the stream timestamps carry
  *   on across a stop and start and into a new instance.
+ * - **R69** — an encoder that faults is restarted on a recovery thread of this class, which gives
+ *   the new surface to the graphics layer ([setEncoderRecoveryListener]).
  * - **GPX patch** — a `sourcesRunning` flag making `startSources`/`stopSources` idempotent and
  *   transactional, and an `isOnPreview` ordering fix in `startPreview`. The same lifecycle paths sit
  *   under R30's mutual exclusion and R45's serialized GL and video-source start.
@@ -101,14 +111,20 @@ abstract class StreamBase(
     aSource: AudioSource
 ) {
 
-  private val encoderRecoveryOwner = EncoderRecoveryOwner { _, _ -> }
-  private var recoveryExecutor: Executor = Executor { it.run() }
-
-  private fun handOffEncoderFault(encoder: com.pedro.encoder.BaseEncoder, fault: com.pedro.encoder.EncoderFault) {
+  // GPX R69 — an encoder that faults is restarted on recoveryExecutor and not on its codec thread, so
+  // the restart can take lifecycleLock and give the new surface to the graphics layer.
+  private val encoderRecoveryOwner = EncoderRecoveryOwner { encoder, fault ->
+    handOffEncoderFault(encoder, fault)
   }
+  // GPX R69 — a thread of its own: a codec thread waiting on lifecycleLock would stall a stop that
+  // holds it and joins that thread. The thread is created with the first fault; release() shuts it
+  // down.
+  private var recoveryExecutor: Executor =
+    Executors.newSingleThreadExecutor { Thread(it, "GPX encoder recovery") }
 
-  fun setEncoderRecoveryListener(listener: EncoderRecoveryListener?) {
-  }
+  // GPX R69 — see setEncoderRecoveryListener.
+  @Volatile
+  private var encoderRecoveryListener: EncoderRecoveryListener? = null
 
   private val getMicrophoneData = object: GetMicrophoneData {
     override fun inputPCMData(frame: Frame) {
@@ -116,9 +132,16 @@ abstract class StreamBase(
     }
   }
   //video and audio encoders
-  private val videoEncoder by lazy { VideoEncoder(getVideoData) }
-  private val videoEncoderRecord by lazy { VideoEncoder(getVideoDataRecord) }
-  private val audioEncoder by lazy { AudioEncoder(getAacData) }
+  // GPX R69 — each encoder hands its faults to this class.
+  private val videoEncoder by lazy {
+    VideoEncoder(getVideoData).also { it.setRecoveryOwner(encoderRecoveryOwner) }
+  }
+  private val videoEncoderRecord by lazy {
+    VideoEncoder(getVideoDataRecord).also { it.setRecoveryOwner(encoderRecoveryOwner) }
+  }
+  private val audioEncoder by lazy {
+    AudioEncoder(getAacData).also { it.setRecoveryOwner(encoderRecoveryOwner) }
+  }
   //video render
   private val glInterface = GlStreamInterface(context)
   //video/audio record
@@ -168,11 +191,8 @@ abstract class StreamBase(
    * encoder's prepared state without touching this. Every consumer must also check
    * videoEncoderRecord.isPrepared().
    *
-   * One replay is not hooked: VideoEncoder's own reloadCodec -> reset(), which runs inside the
-   * encoder on the codec-callback thread and is invisible here. It replays the current codec, so if
-   * a caller had changed the record codec while the encoder was running, this field would keep
-   * naming the old codec after the encoder moved, which is an over-report rather than the safe
-   * direction. Changing the record codec on a running encoder is what [applyVideoRecCodec] is for.
+   * A recovery of the record encoder is one of these replays, and reconciles the same way
+   * (recoverEncoderLocked).
    *
    * Volatile: written on the configure thread, read and written on the caller's thread.
    */
@@ -254,7 +274,9 @@ abstract class StreamBase(
     forceRecordVbr: Boolean = false,
     recordProfile: Int = profile, recordLevel: Int = level,
     recordCodec: VideoCodec? = null
-  ): Boolean {
+    // GPX R69 — under lifecycleLock, like the other encoder changes here, so a recovery cannot
+    // interleave.
+  ): Boolean = synchronized(lifecycleLock) {
     if (isStreaming || isRecording || isOnPreview) {
       throw IllegalStateException("Stream, record and preview must be stopped before prepareVideo")
     }
@@ -325,7 +347,9 @@ abstract class StreamBase(
   @Throws(IllegalArgumentException::class)
   @JvmOverloads
   fun prepareAudio(sampleRate: Int, isStereo: Boolean, bitrate: Int, echoCanceler: Boolean = false,
-    noiseSuppressor: Boolean = false): Boolean {
+    noiseSuppressor: Boolean = false
+    // GPX R69 — see prepareVideo.
+  ): Boolean = synchronized(lifecycleLock) {
     if (isStreaming || isRecording) {
       throw IllegalStateException("Stream and record must be stopped before prepareAudio")
     }
@@ -856,7 +880,7 @@ abstract class StreamBase(
 
   /**
    * GPX R30 — serializes the shared source/encoder lifecycle mutations across the two threads the
-   * gpxstream-app tier flip drives them from: the engine thread ([startStream]/[stopStream],
+   * gpxstream-app tier flip drives them from, and the encoder recovery thread (R69): the engine thread ([startStream]/[stopStream],
    * [applyVideoStreamConfig]/[applyVideoRecConfig], [prepareEncoders], release) and the record lane
    * ([startRecord]/[stopRecord]). Those methods are plain volatile check-then-act, written for one
    * driving thread; concurrent calls could double-start an encoder ([startSources] racing itself →
@@ -971,8 +995,13 @@ abstract class StreamBase(
     if (isRecording) stopRecord()
     if (isOnPreview) stopPreview()
     // The unguarded teardown: a release on a never-started stream must still run every line.
-    sourcesRunning = false
-    stopSourcesImp()
+    // GPX R69 — one critical section, so a recovery cannot see the sources up between the two lines.
+    synchronized(lifecycleLock) {
+      sourcesRunning = false
+      stopSourcesImp()
+    }
+    // GPX R69 — a recovery still queued runs, finds the sources down and does nothing.
+    (recoveryExecutor as? ExecutorService)?.shutdown()
     videoSource.release()
     audioSource.release()
     if (glInterface.isRunning) glInterface.surfaceTexture.tryClear()
@@ -983,7 +1012,8 @@ abstract class StreamBase(
    *
    * @return true if success, false if failed
    */
-  fun resetVideoEncoder(): Boolean {
+  fun resetVideoEncoder(): Boolean = synchronized(lifecycleLock) {
+    // GPX R69 — see prepareVideo.
     if (differentRecordResolution) {
       glInterface.removeMediaCodecRecordSurface()
       val result = videoEncoderRecord.reset()
@@ -1005,7 +1035,122 @@ abstract class StreamBase(
    *
    * @return true if success, false if failed
    */
-  fun resetAudioEncoder(): Boolean = audioEncoder.reset()
+  // GPX R69 — see prepareVideo.
+  fun resetAudioEncoder(): Boolean = synchronized(lifecycleLock) { audioEncoder.reset() }
+
+  /**
+   * GPX R69 — report how each encoder recovery ended: which encoder, then restarted, restart failed
+   * or gave up, and the cause. In the last two the encoder is left stopped, with its surface removed,
+   * until a re-prepare or the next start of the sources.
+   *
+   * Called on the recovery thread, outside the lifecycle lock. A throw is caught. A recovery that a
+   * stop, a release or a re-prepare overtook reports nothing. RESTARTED means the codec started and
+   * its surface was handed to the graphics layer, which attaches it later on its own thread, so it
+   * does not prove that pictures reach the encoder. Pass null to clear.
+   */
+  fun setEncoderRecoveryListener(listener: EncoderRecoveryListener?) {
+    encoderRecoveryListener = listener
+  }
+
+  /** GPX R69 — runs on the codec's thread, so it only queues. */
+  private fun handOffEncoderFault(encoder: BaseEncoder, fault: EncoderFault) {
+    try {
+      recoveryExecutor.execute { recoverEncoder(encoder, fault) }
+    } catch (e: RejectedExecutionException) {
+      Log.w("StreamBase", "encoder fault after release; not recovering", e)
+      encoder.endRecovery(fault)
+    }
+  }
+
+  /** GPX R69 — the whole task of the recovery thread: nothing leaves it. */
+  private fun recoverEncoder(encoder: BaseEncoder, fault: EncoderFault) {
+    var report: EncoderRecoveryReport? = null
+    try {
+      report = synchronized(lifecycleLock) { recoverEncoderLocked(encoder, fault) }
+    } catch (t: Throwable) {
+      Log.e("StreamBase", "encoder recovery failed", t)
+    } finally {
+      encoder.endRecovery(fault)
+    }
+    val finished = report ?: return
+    try {
+      encoderRecoveryListener?.onEncoderRecovery(finished)
+    } catch (t: Throwable) {
+      Log.e("StreamBase", "encoderRecoveryListener threw; ignoring", t)
+    }
+  }
+
+  /**
+   * GPX R69 — remove the faulted encoder's surface, restart it, add the new surface: the order
+   * [resetVideoEncoder] uses, for one encoder. Null when there was nothing to do.
+   */
+  private fun recoverEncoderLocked(encoder: BaseEncoder, fault: EncoderFault): EncoderRecoveryReport? {
+    // A stop, a release or a re-prepare that got the lock first wins.
+    if (!sourcesRunning || !encoder.isCurrentFault(fault)) return null
+    val which = when {
+      encoder === videoEncoder -> RecoveredEncoder.STREAM_VIDEO
+      encoder === videoEncoderRecord -> RecoveredEncoder.RECORD_VIDEO
+      else -> RecoveredEncoder.AUDIO
+    }
+    fun report(outcome: EncoderRecoveryOutcome, restartFailure: Throwable? = null) =
+      EncoderRecoveryReport(which, outcome, fault.cause, restartFailure)
+    return try {
+      if (!encoder.allowRestart(fault)) {
+        Log.e("StreamBase", "$which encoder crashed, stopping it")
+        stopFaultedEncoder(which, encoder)
+        report(EncoderRecoveryOutcome.GAVE_UP)
+      } else {
+        detachEncoderSurface(which)
+        val restarted = encoder.reset()
+        // reset() is a replay; see reconcileRecordCodecAfterReplay.
+        if (which == RecoveredEncoder.RECORD_VIDEO) reconcileRecordCodecAfterReplay(restarted)
+        if (restarted) {
+          attachEncoderSurface(which)
+          report(EncoderRecoveryOutcome.RESTARTED)
+        } else {
+          stopFaultedEncoder(which, encoder)
+          report(EncoderRecoveryOutcome.RESTART_FAILED)
+        }
+      }
+    } catch (t: Throwable) {
+      // A restart that throws is an external fault: it must not end the process.
+      Log.e("StreamBase", "$which encoder restart failed, stopping it", t)
+      if (which == RecoveredEncoder.RECORD_VIDEO) reconcileRecordCodecAfterReplay(false)
+      stopFaultedEncoder(which, encoder)
+      report(EncoderRecoveryOutcome.RESTART_FAILED, t)
+    }
+  }
+
+  // GPX R69 — see recoverEncoderLocked.
+  private fun detachEncoderSurface(which: RecoveredEncoder) {
+    when (which) {
+      RecoveredEncoder.STREAM_VIDEO -> glInterface.removeMediaCodecSurface()
+      RecoveredEncoder.RECORD_VIDEO -> glInterface.removeMediaCodecRecordSurface()
+      RecoveredEncoder.AUDIO -> Unit
+    }
+  }
+
+  // GPX R69 — see recoverEncoderLocked.
+  private fun attachEncoderSurface(which: RecoveredEncoder) {
+    when (which) {
+      RecoveredEncoder.STREAM_VIDEO -> glInterface.addMediaCodecSurface(videoEncoder.inputSurface)
+      RecoveredEncoder.RECORD_VIDEO ->
+        glInterface.addMediaCodecRecordSurface(videoEncoderRecord.inputSurface)
+      RecoveredEncoder.AUDIO -> Unit
+    }
+  }
+
+  /**
+   * GPX R69 — each step on its own, so one that throws does not skip the other. stop(false) leaves
+   * the timestamp baseline for a later in-place re-prepare. After a restart whose prepare answered
+   * false the baseline is already reset, by that prepare's own stop().
+   */
+  private fun stopFaultedEncoder(which: RecoveredEncoder, encoder: BaseEncoder) {
+    runCatching { detachEncoderSurface(which) }
+      .onFailure { Log.e("StreamBase", "removing the $which surface failed", it) }
+    runCatching { encoder.stop(false) }
+      .onFailure { Log.e("StreamBase", "stopping the $which encoder failed", it) }
+  }
 
   // GPX R30 — synchronized: re-prepares both encoders, so it must not interleave with a source
   // bring-up/teardown or a per-encoder re-prepare on the other thread.
@@ -1169,7 +1314,8 @@ abstract class StreamBase(
    * @return true if the encoder and the label now agree on [codec]. False means do not start
    *   recording: the label was left describing the last bitstream that actually existed.
    */
-  fun applyVideoRecCodec(codec: VideoCodec, pair: ProfileLevel?): Boolean {
+  // GPX R69 — synchronized: see prepareVideo.
+  fun applyVideoRecCodec(codec: VideoCodec, pair: ProfileLevel?): Boolean = synchronized(lifecycleLock) {
     if (isRecording) {
       throw IllegalStateException("stopRecord before changing the record codec")
     }
