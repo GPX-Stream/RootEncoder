@@ -32,6 +32,7 @@ import com.pedro.common.TimeUtils
 import com.pedro.common.VideoCodec
 import com.pedro.common.tryClear
 import com.pedro.encoder.CodecErrorCallback
+import com.pedro.encoder.EncoderRecoveryOwner
 import com.pedro.encoder.Frame
 import com.pedro.encoder.TimestampMode
 import com.pedro.encoder.audio.AudioEncoder
@@ -46,6 +47,7 @@ import com.pedro.encoder.video.FormatVideoEncoder
 import com.pedro.encoder.video.GetVideoData
 import com.pedro.encoder.video.VideoEncoder
 import com.pedro.library.base.recording.RecordController
+import com.pedro.library.util.EncoderRecoveryListener
 import com.pedro.library.util.AndroidMuxerRecordController
 import com.pedro.library.util.FpsListener
 import com.pedro.library.util.PreviewCallback
@@ -55,6 +57,7 @@ import com.pedro.library.util.streamclient.StreamBaseClient
 import com.pedro.library.view.GlStreamInterface
 import com.pedro.library.view.preview.MultiPreviewConfig
 import java.nio.ByteBuffer
+import java.util.concurrent.Executor
 import kotlin.math.max
 
 
@@ -97,6 +100,15 @@ abstract class StreamBase(
     vSource: VideoSource,
     aSource: AudioSource
 ) {
+
+  private val encoderRecoveryOwner = EncoderRecoveryOwner { _, _ -> }
+  private var recoveryExecutor: Executor = Executor { it.run() }
+
+  private fun handOffEncoderFault(encoder: com.pedro.encoder.BaseEncoder, fault: com.pedro.encoder.EncoderFault) {
+  }
+
+  fun setEncoderRecoveryListener(listener: EncoderRecoveryListener?) {
+  }
 
   private val getMicrophoneData = object: GetMicrophoneData {
     override fun inputPCMData(frame: Frame) {

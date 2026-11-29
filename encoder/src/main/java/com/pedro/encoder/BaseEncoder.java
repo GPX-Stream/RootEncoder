@@ -80,6 +80,9 @@ public abstract class BaseEncoder implements EncoderCallback {
   protected CodecUtil.CodecTypeError typeError;
   protected TimestampMode timestampMode = TimestampMode.CLOCK;
 
+  public void setRecoveryOwner(EncoderRecoveryOwner owner) {
+  }
+
   public void setEncoderErrorCallback(CodecErrorCallback encoderErrorCallback) {
     this.encoderErrorCallback = encoderErrorCallback;
   }
