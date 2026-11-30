@@ -183,4 +183,28 @@ class Mpeg2TsMuxerRecordControllerTest {
     // VPS 32, SPS 33, PPS 34, IDR_W_RADL 19, delta 1; the first keyframe, one delta, the next keyframe
     assertEquals(listOf(32, 33, 34, 19, 1, 32, 33, 34, 19), videoNalTypes(file, h265 = true))
   }
+
+  @Test
+  fun `GIVEN a file started mid-GOP WHEN recorded THEN the first PCR is the first written frame's time and its PTS the lead after it`() {
+    val (controller, file) = startedController()
+
+    runBlocking {
+      controller.onWriteFrame(frame(pSlice, key = false, timestampUs = 5_000_000))
+      controller.onWriteFrame(frame(sps + pps + idrSlice, key = true, timestampUs = 5_066_000))
+      controller.onWriteFrame(frame(pSlice, key = false, timestampUs = 5_100_000))
+    }
+    controller.stopRecord()
+
+    val packets = file.readBytes().toList().chunked(188).map { it.toByteArray() }
+    // GPX R71 — the first PCR of the file, and the PTS of the PES in that same packet
+    val first = packets.first { (it[3].toInt() and 0x20) != 0 && (it[4].toInt() and 0xFF) > 0 && (it[5].toInt() and 0x10) != 0 }
+    fun b(i: Int) = first[i].toLong() and 0xFF
+    val pcr90k = (b(6) shl 25) or (b(7) shl 17) or (b(8) shl 9) or (b(9) shl 1) or (b(10) shr 7)
+    val at = payloadOffset(first, 0) + 9
+    fun t(i: Int) = first[at + i].toLong() and 0xFF
+    val pts90k = (((t(0) shr 1) and 0x7) shl 30) or (t(1) shl 22) or ((t(2) shr 1) shl 15) or (t(3) shl 7) or (t(4) shr 1)
+
+    assertEquals(5_066_000L * 9 / 100, pcr90k)
+    assertEquals((5_066_000L + 700_000L) * 9 / 100, pts90k)
+  }
 }
