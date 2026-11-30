@@ -17,6 +17,7 @@
 package com.pedro.encoder.input.sources.audio
 
 import android.media.AudioDeviceInfo
+import android.media.AudioTimestamp
 import android.media.MediaRecorder
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -49,6 +50,11 @@ class MicrophoneSource(
     preferredDevice = deviceInfo
     return microphone.setPreferredDevice(deviceInfo)
   }
+
+  // GPX R73: the live capture's own timestamp. See MicrophoneManager.getTimestamp.
+  @RequiresApi(api = Build.VERSION_CODES.N)
+  fun getTimestamp(outTimestamp: AudioTimestamp, timebase: Int): Int =
+    microphone.getTimestamp(outTimestamp, timebase)
 
   override fun start(getMicrophoneData: GetMicrophoneData) {
     this.getMicrophoneData = getMicrophoneData
