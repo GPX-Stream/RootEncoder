@@ -229,7 +229,10 @@ public class VideoEncoder extends BaseEncoder implements GetCameraData {
       return true;
     } catch (Exception e) {
       Log.e(TAG, "Create VideoEncoder failed.", e);
-      this.stop();
+      // GPX R70 — keep the timestamp baseline, as R9 does: a restart or a scoped re-prepare that
+      // fails here must not leave this encoder counting from zero beside an audio encoder that
+      // still counts from the shared origin. A full start sets the baseline again.
+      this.stop(false);
       return false;
     }
   }

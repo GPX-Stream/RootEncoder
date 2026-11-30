@@ -312,3 +312,5 @@ R53's source filter compares. The record, with its build result and bench watch 
 **R69 (gpxstream-app #1178): an encoder that restarts itself is given a picture again.** The record,
 with its build result and bench list, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 
+**R70 (gpxstream-app #1178): a video restart whose prepare throws keeps the timestamp baseline.** The
+record is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

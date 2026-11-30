@@ -1,16 +1,22 @@
 package com.pedro.encoder.video
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.SystemClock
 import com.pedro.encoder.BaseEncoder
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.MockedStatic
 import org.mockito.Mockito
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import java.nio.ByteBuffer
 
 /**
@@ -149,6 +155,25 @@ class VideoEncoderTimestampOriginTest {
 
     val after = before + 5_000_000
     assertEquals(HOUR + 5_000_000, output(stampUs = after, atUs = after + 20_000).timestampUs)
+  }
+
+  @Test
+  fun `a restart whose prepare throws keeps the baseline`() {
+    val spied = Mockito.spy(encoder)
+    val info = mock<MediaCodecInfo>()
+    whenever(info.name).thenReturn("fake.encoder")
+    doReturn(info).whenever(spied).chooseEncoder(anyOrNull())
+    val startTs = BaseEncoder::class.java.getDeclaredField("presentTimeUs").apply { isAccessible = true }
+    startTs.set(spied, ORIGIN_US)
+
+    Mockito.mockStatic(MediaCodec::class.java).use { codecs ->
+      codecs.`when`<MediaCodec> { MediaCodec.createByCodecName(Mockito.anyString()) }
+        .thenThrow(IllegalStateException("no codec"))
+      assertFalse(spied.reset())
+    }
+
+    assertFalse(spied.isPrepared)
+    assertEquals(ORIGIN_US, startTs.getLong(spied))
   }
 
   private companion object {
