@@ -146,4 +146,44 @@ class BaseSenderTest {
       assertArrayEquals(small, fixedBuffer.readAll())
     }
   }
+
+  private fun BaseSender.offer(type: MediaFrame.Type, timestamp: Long, isKeyFrame: Boolean = false) {
+    val frame = byteArrayOf(0, 0, 0, 1, 101, 1, 2, 3)
+    sendMediaFrame(ByteBuffer.wrap(frame), MediaFrame.Info(0, frame.size, timestamp, isKeyFrame), type)
+  }
+
+  // GPX R72 — the connect finishes after a keyframe has gone by, so the first frame offered is a delta
+  @Test
+  fun `a sender started after the keyframe does not send a delta frame first`() = runBlocking {
+    val sender = FakeSender()
+    sender.start()
+    try {
+      sender.offer(MediaFrame.Type.VIDEO, 1)
+      sender.offer(MediaFrame.Type.VIDEO, 2, isKeyFrame = true)
+      sender.offer(MediaFrame.Type.VIDEO, 3)
+
+      sender.consumeOne { assertEquals(2L, it.info.timestamp) }
+    } finally {
+      sender.stop()
+    }
+  }
+
+  // GPX R72 — no sound before the picture, and none stamped earlier than the first picture
+  @Test
+  fun `audio during the hold or stamped before the keyframe is not sent`() = runBlocking {
+    val sender = FakeSender()
+    sender.start()
+    try {
+      sender.offer(MediaFrame.Type.AUDIO, 1)
+      sender.offer(MediaFrame.Type.VIDEO, 10, isKeyFrame = true)
+      sender.offer(MediaFrame.Type.AUDIO, 9)
+      sender.offer(MediaFrame.Type.AUDIO, 11)
+
+      assertEquals(2, sender.getItemsInCache())
+      sender.consumeOne { assertEquals(10L, it.info.timestamp) }
+      sender.consumeOne { assertEquals(11L, it.info.timestamp) }
+    } finally {
+      sender.stop()
+    }
+  }
 }
