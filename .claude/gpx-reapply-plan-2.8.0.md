@@ -1557,8 +1557,11 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       audio, so its sender now has video off. A test forces a frame being queued while `start()`
       waits to clear; no test forces one that arrives after the clear and before `running` is set.
       `gradlew clean assembleDebug test --continue` on the Windows build machine
-      passed: 537 tests, 0 failures, 0 skipped. Not bench-verified: the consumer's design lists the
-      PDT checks.
+      passed: 539 tests, 0 failures, 0 skipped. `SrtInboundSilenceTest` now waits in its tearDown for
+      the client's stop to end: a late callback after `resetMain` failed the slower R72 hold test in
+      `SrtSenderTest`. Earlier full and repeat runs of this change had two different
+      `WhipConnectStopRaceTest` timing tests each fail once. Not bench-verified: the consumer's design
+      lists the PDT checks.
       Marker: `git grep -n "GPX R72"`.
 
 ## Correction to R14's scope
