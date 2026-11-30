@@ -1526,6 +1526,37 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       passed.
       Marker: `git grep -n "GPX R70"`.
 
+- [x] R72 — the first video of each connection is a keyframe (gpxstream-app #1171; design
+      `docs/design/1171_first_video_keyframe.md` there; fork edit approved by Andy)
+      **The bug (seen at a receiver for SRT with a recording and for RTMP; WHIP not checked).** A
+      sender takes whatever frame comes first after `start()`. A keyframe the encoder puts out during
+      the handshake is thrown away, so a connection can begin with delta frames, and with audio ahead
+      of any picture.
+      **What changed.** `BaseSender` arms a hold in `start()`, together with the queue clear. While it
+      holds, delta frames and audio are discarded without counting as drops. It ends when the queue
+      accepts a keyframe the packetizer can send (`canSendVideo`: the SRT and RTMP H264 and H265
+      packetizers need their parameter sets). Audio stamped before that keyframe by less than the
+      limit is discarded until the first audio frame that passes. If held video frames span 2 s
+      (`HOLD_LIMIT_US`, measured on their own timestamps) and the sender can send video, video and
+      audio flow as they come. A sender with video off (`sendsVideo`) holds nothing, and a sender
+      whose `start()` never ran is not armed. `setKeyframeRequest` runs once per `start()`, after
+      `running = true` and before the send loop, with a `RuntimeException` guard. `SrtClient`,
+      `RtmpClient` and `WhipClient` expose it, and `GenericTransport` (SRT, RTMP) and `WhipTransport`
+      connect it to `StreamClientListener.onRequestKeyframe`. RTSP, UDP and the non-transport stream
+      classes are not connected: their video waits for a scheduled keyframe or the limit.
+      **Log lines** (logcat): `First keyframe after holding N video frames (M ms)`, `No keyframe
+      within M ms, sending video without one (N frames held)`, `Keyframe request at sender start
+      failed: <reason>`. N counts the frames held since `start()`; M in the first line is the span of
+      the current measurement.
+      **Tests.** `BaseSenderTest`, `SrtSenderTest`, `RtmpSenderHoldTest` and
+      `TransportConstructionTest`. The first two hold tests were red on `f165c2fdf`
+      (`expected:<2> but was:<1>`, `expected:<2> but was:<4>`). `WhipSenderStopTest` sends only
+      audio, so its sender now has video off. No test forces a frame offered while `start()` is
+      clearing the queue. `gradlew clean assembleDebug test --continue` on the Windows build machine
+      passed: 537 tests, 0 failures, 0 skipped. Not bench-verified: the consumer's design lists the
+      PDT checks.
+      Marker: `git grep -n "GPX R72"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
