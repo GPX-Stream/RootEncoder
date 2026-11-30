@@ -1531,8 +1531,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       design A, ruled by Andy 2026-11-29)
       **The bug.** `MpegTsPacketizer` took the PCR from the time since the device booted, while each
       PTS counted from the app's start (live) or the file's start (recordings). In a captured SRT
-      stream every PTS was about 20 hours behind the PCR. It also wrote a PCR on every audio frame,
-      on a PID the PMT does not name.
+      stream every PTS was about 20 hours behind the PCR. It also wrote a PCR on every audio frame, on
+      the audio PID, which is not the PCR PID the PMT names.
       **What changed, each with its reason.**
       1. *Clock* (`MpegTsPacketizer`). A packet's PCR is the timestamp of the frame it starts.
       2. *Lead* (`Pes`). Each PTS is written 700 ms after the frame's timestamp
@@ -1546,14 +1546,19 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       soon sits more than 1 s after the last PCR (ruled a recorded limit, the design's C3 A). A
       receiver that paces by the PCR may add up to 700 ms of delay. B-frames would be hidden by
       step 4; the consumer's encoder is asked for none.
-      **Tests.** `Mpeg2TsClockTest` and one new `Mpeg2TsMuxerRecordControllerTest` test. Five of
-      the six clock tests and the recording test failed on the old code; the never-backwards test
-      passed there, because the JVM's clock reads 0. `PesTest` and `PesTimestampWrapTest` carry
+      **Tests.** `Mpeg2TsClockTest` and one new `Mpeg2TsMuxerRecordControllerTest` test. As first
+      written, five of the six clock tests and the recording test failed on the old code; the
+      never-backwards test passed there, because the JVM's clock reads 0. It now checks the exact
+      values, which the old code cannot give (by reading). `PesTest` and `PesTimestampWrapTest` carry
       the new bytes. `gradlew clean assembleDebug test --continue` on the Windows build machine passed:
       525 tests, 0 failures, 0 skipped. Two earlier runs on the way each had one failure,
-      `SrtSenderTest` with `Dispatchers.Main was accessed`. By reading: the sender's bitrate count calls
-      the main thread once 1 s has passed and that test sets none, so a slow run can hit it.
+      `SrtSenderTest` with `Dispatchers.Main was accessed`. Cause not found. By reading, the bitrate
+      count does not reach `Dispatchers.Main` (`BitrateManager` posts through `onMainThreadHandler`,
+      which runs inline in a JVM test); the one `Dispatchers.Main` call on the sender's path is the
+      send-error branch of `SrtSender.onRun`, which this change does not touch.
       Not bench-verified.
+      `UdpSender` uses the same packet classes, so UDP MPEG-TS output has the same clock; the consumer
+      does not use UDP.
       Markers: `git grep -n "GPX R71"`.
 
 ## Correction to R14's scope

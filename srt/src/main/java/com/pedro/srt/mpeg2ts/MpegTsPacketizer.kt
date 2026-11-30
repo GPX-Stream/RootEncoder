@@ -80,7 +80,7 @@ class MpegTsPacketizer(private val psiManager: PsiManager) {
           val pcr = if (psiManager.getPcrPid()?.toInt() == mpegTsPayload.pid) nextPcr(mpegTsPayload.timestampUs) else null
           val baseAdaptationField = AdaptationField(
             discontinuityIndicator = false,
-            randomAccessIndicator = mpegTsPayload.isKeyFrame, //only video can be true
+            randomAccessIndicator = mpegTsPayload.isKeyFrame, // a video keyframe, and each audio frame
             pcr = pcr
           )
           val baseAdaptationSize = baseAdaptationField.getSize()

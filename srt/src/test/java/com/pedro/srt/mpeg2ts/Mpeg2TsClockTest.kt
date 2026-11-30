@@ -99,8 +99,7 @@ class Mpeg2TsClockTest {
 
     val pcrs = s.packets.mapNotNull { pcrUs(it) }
     assertEquals(4, pcrs.size)
-    assertTrue("$pcrs", pcrs.zipWithNext().all { (a, b) -> b >= a })
-    assertEquals(pcrs[1], pcrs[2])
+    listOf(5_000_000L, 5_033_000L, 5_033_000L, 5_066_000L).zip(pcrs).forEach { (e, a) -> assertNear(e, a) }
   }
 
   @Test
