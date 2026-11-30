@@ -314,3 +314,6 @@ with its build result and bench list, is in `.claude/gpx-reapply-plan-2.8.0.md`.
 
 **R70 (gpxstream-app #1178): a video restart whose prepare throws keeps the timestamp baseline.** The
 record is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R71 (gpxstream-app #1175): the MPEG-TS PCR is on the media clock, on the PCR PID only.** The
+record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
