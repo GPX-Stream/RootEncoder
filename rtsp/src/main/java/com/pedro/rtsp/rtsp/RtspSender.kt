@@ -99,6 +99,9 @@ class RtspSender(
     }
   }
 
+  // GPX R72
+  override fun sendsVideo(): Boolean = !commandsManager.videoDisabled
+
   override suspend fun onRun() {
     val ssrcVideo = Random().nextInt().toLong()
     val ssrcAudio = Random().nextInt().toLong()

@@ -1,9 +1,11 @@
 package com.pedro.library.transport
 
 import com.pedro.common.ConnectChecker
+import com.pedro.common.base.BaseSender
 import com.pedro.library.util.streamclient.GenericStreamClient
 import com.pedro.library.util.streamclient.StreamClientListener
 import com.pedro.library.util.streamclient.WhipStreamClient
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +35,35 @@ class TransportConstructionTest {
   }
   private val listener = object : StreamClientListener {
     override fun onRequestKeyframe() {}
+  }
+
+  private fun privateField(target: Any, type: Class<*>, name: String): Any? =
+    type.getDeclaredField(name).apply { isAccessible = true }.get(target)
+
+  // GPX R72 — runs the keyframe request the client's sender holds, as its start() would
+  @Suppress("UNCHECKED_CAST")
+  private fun runSenderKeyframeRequest(transport: Any, clientField: String, senderField: String) {
+    val client = privateField(transport, transport.javaClass, clientField)!!
+    val sender = privateField(client, client.javaClass, senderField)!!
+    val request = privateField(sender, BaseSender::class.java, "keyframeRequest") as (() -> Unit)?
+    request!!.invoke()
+  }
+
+  @Test
+  fun `the SRT, RTMP and WHIP senders ask the listener for a keyframe`() {
+    var requests = 0
+    val counting = object : StreamClientListener {
+      override fun onRequestKeyframe() {
+        requests++
+      }
+    }
+    val generic = GenericTransport(checker, counting)
+    runSenderKeyframeRequest(generic, "srtClient", "srtSender")
+    assertEquals(1, requests)
+    runSenderKeyframeRequest(generic, "rtmpClient", "rtmpSender")
+    assertEquals(2, requests)
+    runSenderKeyframeRequest(WhipTransport(checker, counting), "whipClient", "whipSender")
+    assertEquals(3, requests)
   }
 
   @Test

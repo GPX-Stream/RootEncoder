@@ -50,6 +50,8 @@ class WhipTransport(
 
   init {
     whipClient.setAudioCodec(AudioCodec.OPUS)
+    // GPX R72 — the sender asks for a keyframe as it starts
+    whipClient.setKeyframeRequest { listener.onRequestKeyframe() }
   }
 
   override fun setVideoCodec(codec: VideoCodec) {

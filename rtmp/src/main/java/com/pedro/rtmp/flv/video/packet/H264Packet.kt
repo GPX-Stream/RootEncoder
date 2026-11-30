@@ -49,7 +49,13 @@ class H264Packet: BasePacket() {
   //first time we need send video config
   private var configSend = false
 
+  // GPX R72 — read by the hold on another thread, hence volatile
+  @Volatile
   private var videoInfo: List<ByteBuffer>? = null
+
+  // GPX R72 — without its parameter sets this packetizer sends no frame
+  internal val hasVideoInfo: Boolean
+    get() = videoInfo != null
 
   enum class Type(val value: Byte) {
     SEQUENCE(0x00), NALU(0x01), EO_SEQ(0x02)

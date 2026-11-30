@@ -48,7 +48,13 @@ class H265Packet: BasePacket() {
   //first time we need send video config
   private var configSend = false
 
+  // GPX R72 — read by the hold on another thread, hence volatile
+  @Volatile
   private var videoInfo: List<ByteBuffer>? = null
+
+  // GPX R72 — without its parameter sets this packetizer sends no frame
+  internal val hasVideoInfo: Boolean
+    get() = videoInfo != null
 
   fun sendVideoInfo(sps: ByteBuffer, pps: ByteBuffer, vps: ByteBuffer) {
     this.videoInfo = listOf(sps.removeHeader(), pps.removeHeader(), vps.removeHeader())

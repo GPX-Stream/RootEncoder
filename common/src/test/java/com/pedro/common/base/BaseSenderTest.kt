@@ -18,6 +18,10 @@ import java.nio.ByteBuffer
 class BaseSenderTest {
 
   private class FakeSender: BaseSender(Mockito.mock(ConnectChecker::class.java), "FakeSender") {
+    var videoOn = true
+    var packetizerReady = true
+    override fun sendsVideo(): Boolean = videoOn
+    override fun canSendVideo(): Boolean = packetizerReady
     override fun setVideoInfo(sps: ByteBuffer, pps: ByteBuffer?, vps: ByteBuffer?) {}
     override fun setAudioInfo(sampleRate: Int, isStereo: Boolean) {}
     override suspend fun onRun() {}
@@ -185,5 +189,185 @@ class BaseSenderTest {
     } finally {
       sender.stop()
     }
+  }
+
+  private fun withStartedSender(configure: FakeSender.() -> Unit = {}, block: suspend (FakeSender) -> Unit) = runBlocking {
+    val sender = FakeSender().apply(configure)
+    sender.start()
+    try {
+      block(sender)
+    } finally {
+      sender.stop()
+    }
+  }
+
+  private suspend fun FakeSender.queuedTimestamps(): List<Long> {
+    val stamps = mutableListOf<Long>()
+    repeat(getItemsInCache()) { consumeOne { stamps.add(it.info.timestamp) } }
+    return stamps
+  }
+
+  private fun FakeSender.video(timestamp: Long, isKeyFrame: Boolean = false) =
+    offer(MediaFrame.Type.VIDEO, timestamp, isKeyFrame)
+
+  private fun FakeSender.audio(timestamp: Long) = offer(MediaFrame.Type.AUDIO, timestamp)
+
+  @Test
+  fun `with no video, audio is not sent however long its stamps run`() = withStartedSender { sender ->
+    (0L..10L).forEach { sender.audio(it * 1_000_000) }
+
+    assertEquals(0, sender.getItemsInCache())
+    assertEquals(0L, sender.getDroppedAudioFrames())
+  }
+
+  @Test
+  fun `held frames are not counted as dropped`() = withStartedSender { sender ->
+    sender.video(1)
+    sender.audio(2)
+
+    assertEquals(0L, sender.getDroppedVideoFrames())
+    assertEquals(0L, sender.getDroppedAudioFrames())
+  }
+
+  @Test
+  fun `the audio filter ends at the first audio it lets through`() = withStartedSender { sender ->
+    sender.video(5_000_000, isKeyFrame = true)
+    sender.audio(4_999_000)
+    sender.audio(5_000_000)
+    sender.audio(4_999_500)
+
+    assertEquals(3, sender.getItemsInCache())
+    assertEquals(listOf(4_999_500L), sender.queuedTimestamps().filter { it != 5_000_000L })
+  }
+
+  @Test
+  fun `audio behind the keyframe by the limit or more passes`() = withStartedSender { sender ->
+    sender.video(5_000_000, isKeyFrame = true)
+    sender.audio(3_000_001)
+    sender.audio(3_000_000)
+
+    assertEquals(listOf(3_000_000L, 5_000_000L), sender.queuedTimestamps())
+  }
+
+  @Test
+  fun `delta frames are held until their stamps span the limit and sent from there`() = withStartedSender { sender ->
+    sender.video(1_000_000)
+    sender.video(2_000_000)
+    sender.video(2_999_999)
+    assertEquals(0, sender.getItemsInCache())
+
+    sender.video(3_000_000)
+    sender.video(3_033_000)
+    sender.audio(10)
+
+    // video and audio then flow as they come, with no audio filter
+    assertEquals(listOf(10L, 3_000_000L, 3_033_000L), sender.queuedTimestamps())
+  }
+
+  @Test
+  fun `a first held frame stamped zero still reaches the limit`() = withStartedSender { sender ->
+    sender.video(0)
+    sender.video(1_000_000)
+    sender.video(2_000_000)
+
+    assertEquals(listOf(2_000_000L), sender.queuedTimestamps())
+  }
+
+  @Test
+  fun `a pause of the limit or more starts the measurement again`() = withStartedSender { sender ->
+    sender.video(1_000_000)
+    sender.video(3_000_000)
+    sender.video(4_500_000)
+
+    assertEquals(0, sender.getItemsInCache())
+    sender.video(5_000_000)
+    assertEquals(listOf(5_000_000L), sender.queuedTimestamps())
+  }
+
+  @Test
+  fun `a stamp behind the first held one starts the measurement again`() = withStartedSender { sender ->
+    sender.video(9_000_000)
+    sender.video(1_000_000)
+    sender.video(2_999_000)
+    assertEquals(0, sender.getItemsInCache())
+
+    sender.video(3_000_000)
+    assertEquals(listOf(3_000_000L), sender.queuedTimestamps())
+  }
+
+  @Test
+  fun `a sender that cannot send video stays held past the limit`() =
+    withStartedSender({ packetizerReady = false }) { sender ->
+      sender.video(1, isKeyFrame = true)
+      sender.video(1_000_000)
+      sender.video(2_000_000)
+      sender.video(3_500_000)
+      sender.audio(3_500_001)
+      assertEquals(0, sender.getItemsInCache())
+
+      sender.packetizerReady = true
+      sender.video(3_600_000, isKeyFrame = true)
+      assertEquals(listOf(3_600_000L), sender.queuedTimestamps())
+    }
+
+  @Test
+  fun `a keyframe the full queue refuses leaves the hold armed`() = withStartedSender { sender ->
+    sender.resizeCache(0)
+    sender.video(1, isKeyFrame = true)
+    sender.resizeCache(400)
+    sender.video(2)
+    sender.audio(3)
+
+    assertEquals(0, sender.getItemsInCache())
+    assertEquals(1L, sender.getDroppedVideoFrames())
+  }
+
+  @Test
+  fun `a sender with video off sends audio at once`() = withStartedSender({ videoOn = false }) { sender ->
+    sender.audio(1)
+
+    assertEquals(listOf(1L), sender.queuedTimestamps())
+  }
+
+  @Test
+  fun `a stop and a new start arm the hold again`() = withStartedSender { sender ->
+    sender.video(1, isKeyFrame = true)
+    sender.stop()
+    sender.start()
+    sender.video(2)
+    sender.audio(3)
+
+    assertEquals(0, sender.getItemsInCache())
+  }
+
+  @Test
+  fun `the keyframe request runs once per start and its answer is accepted`() = runBlocking {
+    val sender = FakeSender()
+    var requests = 0
+    sender.setKeyframeRequest {
+      requests++
+      sender.video(requests.toLong(), isKeyFrame = true)
+    }
+    try {
+      sender.start()
+      assertEquals(1, requests)
+      assertEquals(listOf(1L), sender.queuedTimestamps())
+
+      sender.stop()
+      sender.start()
+      assertEquals(2, requests)
+      assertEquals(listOf(2L), sender.queuedTimestamps())
+    } finally {
+      sender.stop()
+    }
+  }
+
+  @Test
+  fun `a keyframe request that throws leaves the sender running`() = withStartedSender(
+    { setKeyframeRequest { throw NullPointerException("codec released") } }
+  ) { sender ->
+    sender.video(1, isKeyFrame = true)
+
+    assertEquals(listOf(1L), sender.queuedTimestamps())
   }
 }

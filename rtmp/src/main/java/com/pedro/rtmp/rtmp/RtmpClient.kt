@@ -139,6 +139,14 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
     this.certificates = certificates
   }
 
+  /**
+   * GPX R72 — [request] runs each time the sender starts, so the first picture of a connection can
+   * be a keyframe. See [com.pedro.common.base.BaseSender.setKeyframeRequest].
+   */
+  fun setKeyframeRequest(request: (() -> Unit)?) {
+    rtmpSender.setKeyframeRequest(request)
+  }
+
   fun setVideoCodec(videoCodec: VideoCodec) {
     if (!isStreaming) {
       commandsManager.videoCodec = videoCodec
