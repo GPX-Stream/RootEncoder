@@ -49,6 +49,20 @@ class MicrophoneTimestampTest {
   }
 
   @Test
+  fun `a source forwards to its microphone's record`() {
+    val source = MicrophoneSource()
+    val manager = MicrophoneSource::class.java.getDeclaredField("microphone")
+      .apply { isAccessible = true }.get(source) as MicrophoneManager
+    val record = FakeRecord { AudioRecord.ERROR_BAD_VALUE }
+    MicrophoneManager::class.java.getDeclaredField("audioRecord")
+      .apply { isAccessible = true }.set(manager, record)
+    val timestamp = AudioTimestamp()
+
+    assertEquals(AudioRecord.ERROR_BAD_VALUE, source.getTimestamp(timestamp, 1))
+    assertSame(timestamp, record.asked)
+  }
+
+  @Test
   fun `the record gets the same object and timebase and its answer comes back`() {
     for (answer in listOf(AudioRecord.SUCCESS, AudioRecord.ERROR_BAD_VALUE)) {
       val record = FakeRecord { answer }

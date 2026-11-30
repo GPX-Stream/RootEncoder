@@ -1537,7 +1537,7 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       `ERROR_INVALID_OPERATION`. They catch nothing: a record released by a `stop()` whose 200 ms wait timed
       out throws. Neither is `synchronized`, because `stop()` holds that lock while it waits for the
       capture thread, which is the thread meant to call them. Nothing in the fork calls them.
-      **Tests.** `MicrophoneTimestampTest`: 5 tests, with a test subclass of `AudioRecord`. Not
+      **Tests.** `MicrophoneTimestampTest`: 6 tests, with a test subclass of `AudioRecord`. Not
       bench-verified. For the bench: the consumer's #1167 retest.
       Markers: `git grep -n "GPX R73"`.
 
