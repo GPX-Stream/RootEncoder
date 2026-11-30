@@ -1503,6 +1503,32 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       crashes close together, and a crash followed at once by a stream stop.
       Markers: `git grep -n "GPX R69"`.
 
+- [x] R71 — the MPEG-TS reference clock is on the media clock (gpxstream-app #1175; fork edits
+      approved by Andy through 2026-12-03; design `gpxstream-app` `docs/design/1175_ts_clock.md`,
+      design A, ruled by Andy 2026-11-29)
+      **The bug.** `MpegTsPacketizer` took the PCR from the time since the device booted, while each
+      PTS counted from the app's start (live) or the file's start (recordings). In a captured SRT
+      stream every PTS was about 20 hours behind the PCR. It also wrote a PCR on every audio frame,
+      on a PID the PMT does not name.
+      **What changed, each with its reason.**
+      1. *Clock* (`MpegTsPacketizer`). A packet's PCR is the timestamp of the frame it starts.
+      2. *Lead* (`Pes`). Each PTS is written 700 ms after the frame's timestamp
+         (`PRESENTATION_LEAD_US`, a named constant), so sound written up to 648 ms behind its
+         picture still arrives before its time, and the gap stays under the 1 s limit of
+         ISO/IEC 13818-1.
+      3. *PID* (`MpegTsPacketizer`, `PsiManager.getPcrPid`). The PCR goes on the PCR PID that the
+         PMT names: the video PID, or the audio PID in an audio-only file.
+      4. *Never backwards.* A frame stamped below the last PCR repeats the last PCR. `reset()` clears it.
+      **Limits.** The PCR rides on pictures, so while the picture stops and sound goes on, sound
+      soon sits more than 1 s after the last PCR (ruled a recorded limit, the design's C3 A). A
+      receiver that paces by the PCR may add up to 700 ms of delay. B-frames would be hidden by
+      step 4; the consumer's encoder is asked for none.
+      **Tests.** `Mpeg2TsClockTest` and one new `Mpeg2TsMuxerRecordControllerTest` test. Five of
+      the six clock tests and the recording test failed on the old code; the never-backwards test
+      passed there, because the JVM's clock reads 0. `PesTest` and `PesTimestampWrapTest` carry
+      the new bytes. Not bench-verified.
+      Markers: `git grep -n "GPX R71"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

@@ -312,3 +312,5 @@ R53's source filter compares. The record, with its build result and bench watch 
 **R69 (gpxstream-app #1178): an encoder that restarts itself is given a picture again.** The record,
 with its build result and bench list, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 
+**R71 (gpxstream-app #1175): the MPEG-TS PCR is on the media clock, on the PCR PID only.** The
+record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

@@ -16,7 +16,6 @@
 
 package com.pedro.srt.mpeg2ts
 
-import com.pedro.common.TimeUtils
 import com.pedro.common.toByteArray
 import com.pedro.srt.mpeg2ts.psi.Psi
 import com.pedro.srt.mpeg2ts.psi.PsiManager
@@ -36,6 +35,9 @@ class MpegTsPacketizer(private val psiManager: PsiManager) {
 
   private var pesContinuity = 0
   private var psiContinuity = mutableMapOf<Int, Int>()
+  // GPX R71 — the last PCR this packetizer wrote. One packetizer writes one track, so only the one
+  // for the PCR PID sets it.
+  private var lastPcrUs: Long? = null
 
   //4 bytes header
   private fun writeHeader(buffer: ByteBuffer, startIndicator: Boolean, pid: Int, adaptationFieldControl: AdaptationFieldControl, continuity: Int) {
@@ -74,8 +76,8 @@ class MpegTsPacketizer(private val psiManager: PsiManager) {
         is Pes -> {
           val data = mpegTsPayload.bufferData
 
-          val isAudio = psiManager.getAudioPid().toInt() == mpegTsPayload.pid
-          val pcr = if (isAudio && !mpegTsPayload.isKeyFrame) null else TimeUtils.getCurrentTimeMicro()
+          // GPX R71 — the PCR is on the media clock and on the PCR PID only
+          val pcr = if (psiManager.getPcrPid()?.toInt() == mpegTsPayload.pid) nextPcr(mpegTsPayload.timestampUs) else null
           val baseAdaptationField = AdaptationField(
             discontinuityIndicator = false,
             randomAccessIndicator = mpegTsPayload.isKeyFrame, //only video can be true
@@ -128,6 +130,13 @@ class MpegTsPacketizer(private val psiManager: PsiManager) {
     return packets
   }
 
+  /** GPX R71 — the frame's timestamp, held at the last PCR when the frame is stamped below it. */
+  private fun nextPcr(timestampUs: Long): Long {
+    val pcr = maxOf(timestampUs, lastPcrUs ?: timestampUs)
+    lastPcrUs = pcr
+    return pcr
+  }
+
   private fun writeStuffingBytes(byteBuffer: ByteBuffer, size: Int, addHeader: Boolean) {
     when (val fillSize = if (addHeader) size - 2 else size) {
       -1 -> {
@@ -147,5 +156,7 @@ class MpegTsPacketizer(private val psiManager: PsiManager) {
   fun reset() {
     pesContinuity = 0
     psiContinuity.clear()
+    // GPX R71 — a new stream or file starts its own clock
+    lastPcrUs = null
   }
 }

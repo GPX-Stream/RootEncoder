@@ -27,9 +27,20 @@ class Pes(
   pid: Int,
   isKeyFrame: Boolean,
   private val streamId: PesType,
-  private val pts: Long,
+  // GPX R71 — the frame's own timestamp, in microseconds; the packetizer takes the PCR from it
+  val timestampUs: Long,
   val bufferData: ByteBuffer
 ): MpegTsPayload(pid, isKeyFrame) {
+
+  companion object {
+    /**
+     * GPX R71 — how far each PTS sits after the PCR of the same instant, in microseconds. A named
+     * constant: it describes how the stream is built. It is above the longest time sound was measured
+     * written behind its picture (648 ms) and below the 1 s limit of ISO/IEC 13818-1 from a byte's
+     * arrival to its decode.
+     */
+    const val PRESENTATION_LEAD_US = 700_000L
+  }
 
   val headerLength = 14
 
@@ -56,7 +67,8 @@ class Pes(
     val flags = ((ptsdtsIndicator shl 6) or otherFlags).toByte()
     buffer.put(flags)
     buffer.put(pesHeaderLength.toByte())
-    addTimestamp(buffer, pts, 0b0010) //indicate no dts
+    // GPX R71 — the PTS is the lead after the PCR
+    addTimestamp(buffer, timestampUs + PRESENTATION_LEAD_US, 0b0010) //indicate no dts
   }
 
   private fun addTimestamp(buffer: ByteBuffer, timestamp: Long, fourBits: Byte) {
