@@ -1596,7 +1596,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       the client's stop to end: a late callback after `resetMain` failed the slower R72 hold test in
       `SrtSenderTest`. Earlier full and repeat runs of this change had two different
       `WhipConnectStopRaceTest` timing tests each fail once. Not bench-verified: the consumer's design
-      lists the PDT checks.
+      lists the PDT checks. With R71 merged into this branch, the same command passed: 546 tests,
+      0 failures, 0 skipped.
       Marker: `git grep -n "GPX R72"`.
 
 ## Correction to R14's scope
