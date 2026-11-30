@@ -1489,9 +1489,9 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
           result is not read, so it was silent.
       **Limits.** "Restarted" does not prove pictures reach the new surface: the graphics thread
       attaches it later. Creating a codec inside the lock can hang if the codec service is wedged,
-      and stops then wait behind it. After a recovery whose prepare answered false, the timestamp
-      baseline may be reset, which matters to a caller that re-prepares that encoder in place (the
-      audio encoder counts from it). The tries are re-armed by `start(long)` and not by `restart()`,
+      and stops then wait behind it. After a recovery whose prepare answered false, the audio
+      encoder's timestamp baseline is reset by its prepare's own `stop()`; R70 keeps it for the video
+      encoders. The tries are re-armed by `start(long)` and not by `restart()`,
       so an in-place re-prepare after a give-up starts with them spent. A stop that overlaps a
       recovery can be reported as restart failed (by reading, not run).
       **Tests.** `StreamBaseEncoderRecoveryTest`, its first version written against an API with no
@@ -1508,14 +1508,15 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **The bug (by reading, not seen on a device).** `VideoEncoder.prepareStored`'s catch called
       `stop()`, which zeroes `presentTimeUs`. A restart (`reset()`) or a scoped re-prepare that threw
       there lost the baseline both video encoders share with the audio encoder. An encoder that had put
-      out no frame since its last start would then count its next video from about zero while the audio
-      counted from the origin.
+      out no frame since its last full start would then count its next video from about zero while the
+      audio counted from the origin (with surface input, the only input the consumer uses).
       **What changed.** The catch calls `stop(false)`, as R9 does elsewhere. `prepareStored` serves
       four callers: `reset()` and the three public prepares. Each public prepare runs `stop()` first when the
       encoder is prepared, which this does not change. A later full start sets `presentTimeUs` again
       unless R9's continuous mode is on.
-      **Not changed.** `AudioEncoder.prepareAudioEncoder`'s catch still calls `stop()`. The consumer
-      answers an audio give-up with a full engine rebuild.
+      **Not changed.** `AudioEncoder.prepareAudioEncoder`'s catch still calls `stop()`. The consumer is
+      designed to answer an audio give-up with a full engine rebuild (gpxstream-app #1178, D12, ruled;
+      not built yet).
       **Tests.** `VideoEncoderTimestampOriginTest`, "a restart whose prepare throws keeps the
       baseline": red on `f165c2fdf`, green with the fix. It drives the real `reset()` with a codec
       create that throws. Not bench-verified; nothing makes the PDT's prepare throw on demand.

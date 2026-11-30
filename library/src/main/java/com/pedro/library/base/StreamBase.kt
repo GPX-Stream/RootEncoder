@@ -1149,8 +1149,9 @@ abstract class StreamBase(
 
   /**
    * GPX R69 — each step on its own, so one that throws does not skip the other. stop(false) leaves
-   * the timestamp baseline for a later in-place re-prepare. After a restart whose prepare answered
-   * false the baseline may already be reset, by that prepare's own stop().
+   * the timestamp baseline for a later in-place re-prepare. A video encoder keeps it through a
+   * restart whose prepare failed (R70). The audio encoder's failed prepare has already reset it, by
+   * that prepare's own stop().
    */
   private fun stopFaultedEncoder(which: RecoveredEncoder, encoder: BaseEncoder) {
     runCatching { detachEncoderSurface(which) }
