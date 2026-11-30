@@ -149,6 +149,14 @@ class SrtClient(private val connectChecker: ConnectChecker) {
   var socketType = SocketType.JAVA
   var socketTimeout = StreamSocket.DEFAULT_TIMEOUT
 
+  /**
+   * GPX R72 — [request] runs each time the sender starts, so the first picture of a connection can
+   * be a keyframe. See [com.pedro.common.base.BaseSender.setKeyframeRequest].
+   */
+  fun setKeyframeRequest(request: (() -> Unit)?) {
+    srtSender.setKeyframeRequest(request)
+  }
+
   fun setVideoCodec(videoCodec: VideoCodec) {
     if (!isStreaming) {
       commandsManager.videoCodec = when (videoCodec) {

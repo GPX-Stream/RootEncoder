@@ -63,6 +63,8 @@ class SrtSender(
 
   private val mpegTsPacketizer = MpegTsPacketizer(psiManager)
   private var audioPacket: BasePacket = AacPacket(limitSize, psiManager)
+  // GPX R72 — read by the hold on the encoder threads, replaced from another
+  @Volatile
   private var videoPacket: BasePacket = H264Packet(limitSize, psiManager)
   var socket: SrtSocket? = null
 
@@ -123,6 +125,16 @@ class SrtSender(
       psiManager.upgradePatVersion()
       psiManager.upgradeSdtVersion()
     }
+  }
+
+  // GPX R72
+  override fun sendsVideo(): Boolean = !commandsManager.videoDisabled
+
+  // GPX R72 — the H264 and H265 packetizers drop every frame until they have their parameter sets
+  override fun canSendVideo(): Boolean = when (val packet = videoPacket) {
+    is H264Packet -> packet.hasVideoInfo
+    is H265Packet -> packet.hasVideoInfo
+    else -> true
   }
 
   override suspend fun onRun() {

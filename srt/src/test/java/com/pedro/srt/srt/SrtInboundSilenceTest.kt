@@ -90,10 +90,19 @@ class SrtInboundSilenceTest {
 
   @After
   fun tearDown() {
-    client?.disconnect()
-    Thread.sleep(300)
+    client?.let { stopAndWait(it) }
     servers.forEach { it.close() }
     Dispatchers.resetMain()
+  }
+
+  // GPX R72 — a stop runs in the background and calls back on the main dispatcher, so it has to end
+  // before the dispatcher is reset: a late callback throws, and the next runTest in this JVM fails
+  // with it. The stop's last step replaces the client's scope.
+  private fun stopAndWait(client: SrtClient) {
+    val scope = SrtClient::class.java.getDeclaredField("scope").apply { isAccessible = true }
+    val before = scope.get(client)
+    client.disconnect()
+    waitUntil(10_000) { scope.get(client) !== before }
   }
 
   private fun server(answer: Boolean) = LoopbackServer(answer).also { servers.add(it) }

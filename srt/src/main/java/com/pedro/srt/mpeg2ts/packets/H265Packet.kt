@@ -44,9 +44,17 @@ class H265Packet(
 
   private val TAG = "H265Packet"
 
+  // GPX R72 — read by the hold on another thread, hence volatile
+  @Volatile
   private var sps: ByteBuffer? = null
+  @Volatile
   private var pps: ByteBuffer? = null
+  @Volatile
   private var vps: ByteBuffer? = null
+
+  // GPX R72 — without its parameter sets this packetizer sends no frame
+  internal val hasVideoInfo: Boolean
+    get() = sps != null && pps != null && vps != null
 
   override suspend fun createAndSendPacket(
     mediaFrame: MediaFrame,

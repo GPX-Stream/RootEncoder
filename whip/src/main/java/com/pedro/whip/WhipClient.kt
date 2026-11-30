@@ -181,6 +181,14 @@ class WhipClient(private val connectChecker: ConnectChecker) {
         commandsManager.setAudioInfo(sampleRate, isStereo)
     }
 
+    /**
+     * GPX R72 — [request] runs each time the sender starts, so the first picture of a connection can
+     * be a keyframe. See [com.pedro.common.base.BaseSender.setKeyframeRequest].
+     */
+    fun setKeyframeRequest(request: (() -> Unit)?) {
+        whipSender.setKeyframeRequest(request)
+    }
+
     fun setVideoCodec(videoCodec: VideoCodec) {
         if (!isStreaming) {
             commandsManager.videoCodec = videoCodec

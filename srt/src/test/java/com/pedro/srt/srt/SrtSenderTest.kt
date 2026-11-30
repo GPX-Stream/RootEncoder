@@ -48,6 +48,40 @@ class SrtSenderTest {
         }
     }
 
+    // GPX R72 — the packetizer would throw a keyframe away, so it must not end the hold
+    @Test
+    fun `without parameter sets the hold stays armed until a keyframe that can be sent`() = runTest {
+        latch = CountDownLatch(1)
+        val srtSender = SrtSender(connectChecker, commandsManager)
+        srtSender.setAudioInfo(44100, true)
+        srtSender.socket = socket
+        srtSender.start()
+        try {
+            fun video(timestamp: Long, isKeyFrame: Boolean) {
+                val data = ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1, 0x65).plus(ByteArray(300) { 0x11 }))
+                srtSender.sendMediaFrame(data, MediaFrame.Info(0, data.remaining(), timestamp, isKeyFrame), MediaFrame.Type.VIDEO)
+            }
+            video(1, true)
+            video(2, false)
+            assertEquals(0, srtSender.getItemsInCache())
+
+            val sps = ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1, 103, 100, 0, 30, -84, -76, 15, 2, -115, 53, 2, 2, 2, 7, -117, 23, 8))
+            val pps = ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1, 104, -18, 13, -117))
+            srtSender.setVideoInfo(sps, pps, null)
+            video(3, false)
+            Thread.sleep(200) // the send loop is running: let it take anything that was queued
+            assertEquals(0L, srtSender.getSentVideoFrames())
+
+            video(4, true)
+            val end = System.currentTimeMillis() + 2_000
+            while (srtSender.getSentVideoFrames() == 0L && System.currentTimeMillis() < end) Thread.sleep(10)
+            Thread.sleep(200)
+            assertEquals(1L, srtSender.getSentVideoFrames())
+        } finally {
+            srtSender.stop()
+        }
+    }
+
     @Test
     fun `GIVEN video and audio mediaFrames WHEN send to sender THEN write the expected packets`() = runTest {
         latch = CountDownLatch(4) //writeData must be called 4 times

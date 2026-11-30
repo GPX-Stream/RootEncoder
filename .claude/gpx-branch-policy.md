@@ -315,5 +315,11 @@ with its build result and bench list, is in `.claude/gpx-reapply-plan-2.8.0.md`.
 **R70 (gpxstream-app #1178): a video restart whose prepare throws keeps the timestamp baseline.** The
 record is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 
+**R71 (gpxstream-app #1175): the MPEG-TS PCR is on the media clock, on the PCR PID only.** The
+record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R72 (gpxstream-app #1171): the first video of each connection is a keyframe.** The record, with its
+build result, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
 **R73 (gpxstream-app #1167): the live microphone record's timestamp is exposed.** An accessor with no
 behaviour change. The record is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

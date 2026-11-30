@@ -108,6 +108,9 @@ class UdpSender(
     }
   }
 
+  // GPX R72
+  override fun sendsVideo(): Boolean = !commandManager.videoDisabled
+
   override suspend fun onRun() {
     val limitSize = this.limitSize
     val chunkSize = limitSize / MpegTsPacketizer.packetSize

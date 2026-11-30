@@ -96,7 +96,8 @@ class WhipSenderStopTest {
   }
 
   private suspend fun startSenderWritingOn(socket: FakeMediaSocket): WhipSender {
-    val sender = WhipSender(checker, CommandsManager())
+    // GPX R72 — only audio is sent here, and a sender with video on holds audio for the first keyframe
+    val sender = WhipSender(checker, CommandsManager().apply { videoDisabled = true })
     sender.setSocketsInfo(socket)
     sender.start()
     val frame = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)

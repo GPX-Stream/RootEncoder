@@ -48,6 +48,8 @@ class RtmpSender(
 ): BaseSender(connectChecker, "RtmpSender") {
 
   private var audioPacket: BasePacket = AacPacket()
+  // GPX R72 — read by the hold on the encoder threads, replaced from another
+  @Volatile
   private var videoPacket: BasePacket = H264Packet()
   var socket: RtmpSocket? = null
 
@@ -86,6 +88,16 @@ class RtmpSender(
       AudioCodec.AAC, AudioCodec.HE_AAC -> AacPacket().apply { sendAudioInfo(sampleRate, isStereo, commandsManager.audioCodec) }
       AudioCodec.OPUS -> OpusPacket().apply { sendAudioInfo(sampleRate, isStereo) }
     }
+  }
+
+  // GPX R72
+  override fun sendsVideo(): Boolean = !commandsManager.videoDisabled
+
+  // GPX R72 — the H264 and H265 packetizers drop every frame until they have their parameter sets
+  override fun canSendVideo(): Boolean = when (val packet = videoPacket) {
+    is H264Packet -> packet.hasVideoInfo
+    is H265Packet -> packet.hasVideoInfo
+    else -> true
   }
 
   override suspend fun onRun() {

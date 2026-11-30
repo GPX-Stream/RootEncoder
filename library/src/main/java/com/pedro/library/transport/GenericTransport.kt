@@ -70,6 +70,10 @@ class GenericTransport(
     rtspClient.setAudioCodec(AudioCodec.AAC)
     srtClient.setAudioCodec(AudioCodec.AAC)
     udpClient.setAudioCodec(AudioCodec.AAC)
+    // GPX R72 — the sender asks for a keyframe as it starts. RTSP and UDP are not connected: their
+    // video is held until the next scheduled keyframe or the hold limit.
+    rtmpClient.setKeyframeRequest { listener.onRequestKeyframe() }
+    srtClient.setKeyframeRequest { listener.onRequestKeyframe() }
   }
 
   override fun setVideoCodec(codec: VideoCodec) {

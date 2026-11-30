@@ -75,6 +75,9 @@ class WhipSender(
         }
     }
 
+    // GPX R72
+    override fun sendsVideo(): Boolean = !commandsManager.videoDisabled
+
     override suspend fun onRun() {
         val ssrcVideo = commandsManager.videoSsrc
         val ssrcAudio = commandsManager.audioSsrc

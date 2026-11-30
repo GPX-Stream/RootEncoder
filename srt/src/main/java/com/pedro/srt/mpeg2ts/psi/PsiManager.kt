@@ -87,6 +87,9 @@ class PsiManager(
     return service.tracks.find { !it.codec.isAudio() }?.pid ?: 0
   }
 
+  /** GPX R71 — the PCR PID that the PMT names, or null while there is no track. */
+  fun getPcrPid(): Short? = service.pcrPid
+
   fun getSdt(): Sdt = sdt
   fun getPat(): Pat = pat
   fun getPmt(): Pmt? = service.pmt

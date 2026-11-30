@@ -1526,6 +1526,84 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       passed.
       Marker: `git grep -n "GPX R70"`.
 
+- [x] R71 — the MPEG-TS reference clock is on the media clock (gpxstream-app #1175; fork edits
+      approved by Andy through 2026-12-03; design `gpxstream-app` `docs/design/1175_ts_clock.md`,
+      design A, ruled by Andy 2026-11-29)
+      **The bug.** `MpegTsPacketizer` took the PCR from the time since the device booted, while each
+      PTS counted from the app's start (live) or the file's start (recordings). In a captured SRT
+      stream every PTS was about 20 hours behind the PCR. It also wrote a PCR on every audio frame, on
+      the audio PID, which is not the PCR PID the PMT names.
+      **What changed, each with its reason.**
+      1. *Clock* (`MpegTsPacketizer`). A packet's PCR is the timestamp of the frame it starts.
+      2. *Lead* (`Pes`). Each PTS is written 700 ms after the frame's timestamp
+         (`PRESENTATION_LEAD_US`, a named constant), so sound written up to 648 ms behind its
+         picture still arrives before its time, and the gap stays under the 1 s limit of
+         ISO/IEC 13818-1.
+      3. *PID* (`MpegTsPacketizer`, `PsiManager.getPcrPid`). The PCR goes on the PCR PID that the
+         PMT names: the video PID, or the audio PID in an audio-only file.
+      4. *Never backwards.* A frame stamped below the last PCR repeats the last PCR. `reset()` clears it.
+      **Limits.** The PCR rides on pictures, so while the picture stops and sound goes on, sound
+      soon sits more than 1 s after the last PCR (ruled a recorded limit, the design's C3 A). A
+      receiver that paces by the PCR may add up to 700 ms of delay. B-frames would be hidden by
+      step 4; the consumer's encoder is asked for none.
+      **Tests.** `Mpeg2TsClockTest` and one new `Mpeg2TsMuxerRecordControllerTest` test. As first
+      written, five of the six clock tests and the recording test failed on the old code; the
+      never-backwards test passed there, because the JVM's clock reads 0. It now checks the exact
+      values, which the old code cannot give (by reading). `PesTest` and `PesTimestampWrapTest` carry
+      the new bytes. `gradlew clean assembleDebug test --continue` on the Windows build machine passed:
+      525 tests, 0 failures, 0 skipped. Two earlier runs on the way each had one failure,
+      `SrtSenderTest` with `Dispatchers.Main was accessed`. Cause not found. By reading, the bitrate
+      count does not reach `Dispatchers.Main` (`BitrateManager` posts through `onMainThreadHandler`,
+      which runs inline in a JVM test); the one `Dispatchers.Main` call on the sender's path is the
+      send-error branch of `SrtSender.onRun`, which this change does not touch.
+      Not bench-verified.
+      `UdpSender` uses the same packet classes, so UDP MPEG-TS output has the same clock; the consumer
+      does not use UDP.
+      Markers: `git grep -n "GPX R71"`.
+
+- [x] R72 — the first video of each connection is a keyframe (gpxstream-app #1171; design
+      `docs/design/1171_first_video_keyframe.md` there; fork edit approved by Andy)
+      **The bug (seen at a receiver for SRT with a recording and for RTMP; WHIP not checked).** A
+      sender takes whatever frame comes first after `start()`. A keyframe the encoder puts out during
+      the handshake is thrown away, so a connection can begin with delta frames, and with audio ahead
+      of any picture.
+      **What changed.** `BaseSender` arms a hold in `start()`, together with the queue clear. While it
+      holds, delta frames and audio are discarded without counting as drops. It ends when the queue
+      accepts a keyframe the packetizer can send (`canSendVideo`: the SRT and RTMP H264 and H265
+      packetizers need their parameter sets). Audio stamped before that keyframe by less than the
+      limit is discarded until the first audio frame that passes. If held video frames span 2 s
+      (`HOLD_LIMIT_US`, measured on their own timestamps), video and audio flow as they come, with
+      no audio filter. Frames held while the sender cannot send video do not count towards it, so
+      sets that arrive late still leave the whole limit for a keyframe. A sender with video off (`sendsVideo`) holds nothing, and a sender
+      whose `start()` never ran is not armed. The request set by `setKeyframeRequest` runs once per
+      `start()`, after
+      `running = true` and before the send loop, with a `RuntimeException` guard. `SrtClient`,
+      `RtmpClient` and `WhipClient` expose it, and `GenericTransport` (SRT, RTMP) and `WhipTransport`
+      connect it to `StreamClientListener.onRequestKeyframe`. RTSP, UDP and the non-transport stream
+      classes are not connected: their video waits for a scheduled keyframe or the limit.
+      **Log lines** (logcat): `First keyframe after holding N video frames (M ms)`, `No keyframe
+      within M ms, sending video without one (N frames held)`, `Keyframe request at sender start
+      failed: <reason>`. N counts the frames held since `start()`; M in the first line is the span of
+      the current measurement.
+      **Tests.** `BaseSenderTest`, `SrtSenderTest`, `RtmpSenderHoldTest`, `WhipSenderHoldTest` and
+      `TransportConstructionTest`. `WhipSenderHoldTest` reads the packets a `WhipSender` writes with
+      no SRTP keys set: SPS, PPS and the keyframe go first, with no sound ahead of them. With the WHIP
+      sender's hold turned off it failed: sound and a delta frame went out first. It does not cover
+      SRTP, a real encoder's frames and stamps, or what a server relays. The first two hold tests were red on `f165c2fdf`, whose `common`
+      module is the same as at this change's base `ab2565857`
+      (`expected:<2> but was:<1>`, `expected:<2> but was:<4>`). `WhipSenderStopTest` sends only
+      audio, so its sender now has video off. A test forces a frame being queued while `start()`
+      waits to clear; no test forces one that arrives after the clear and before `running` is set.
+      `gradlew clean assembleDebug test --continue` on the Windows build machine
+      passed: 539 tests, 0 failures, 0 skipped. `SrtInboundSilenceTest` now waits in its tearDown for
+      the client's stop to end: a late callback after `resetMain` failed the slower R72 hold test in
+      `SrtSenderTest`. Earlier full and repeat runs of this change had two different
+      `WhipConnectStopRaceTest` timing tests each fail once. Not bench-verified: the consumer's design
+      lists the PDT checks. With R71 merged into this branch, the same command passed: 546 tests,
+      0 failures, 0 skipped. `WhipSenderHoldTest` is later than the build the PDT ran; it and this
+      record are what it adds. With it, the same command passed: 547 tests, 0 failures, 0 skipped.
+      Marker: `git grep -n "GPX R72"`.
+
 - [x] R73 — the live microphone record's timestamp is exposed (gpxstream-app #1167; fork edit approved by
       Andy 2026-11-26, "Yes, build it"; design `gpxstream-app` `docs/design/1167_audio_capture_timing.md`,
       section 1)
@@ -1539,6 +1617,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       capture thread, which is the thread meant to call them. Nothing in the fork calls them.
       **Tests.** `MicrophoneTimestampTest`: 6 tests, with a test subclass of `AudioRecord`. Not
       bench-verified. For the bench: the consumer's #1167 retest.
+      With R71 and R72 merged into this branch, `gradlew clean assembleDebug test --continue` on the
+      Windows build machine passed: 553 tests, 0 failures, 0 skipped.
       Markers: `git grep -n "GPX R73"`.
 
 ## Correction to R14's scope
