@@ -25,8 +25,9 @@ class PesTimestampWrapTest {
   @Test
   fun `the PTS wraps at 33 bits and the step across the wrap is the frame time`() {
     val wrapUs = (1L shl 33) * 100 / 9
-    val before = ptsOf(wrapUs - 16_000)
-    val after = ptsOf(wrapUs - 16_000 + FRAME_US)
+    // GPX R71 — the PTS sits the presentation lead after the frame's timestamp
+    val before = ptsOf(wrapUs - Pes.PRESENTATION_LEAD_US - 16_000)
+    val after = ptsOf(wrapUs - Pes.PRESENTATION_LEAD_US - 16_000 + FRAME_US)
 
     assertEquals("before $before", true, before in (1L shl 33) - 1_441..(1L shl 33) - 1_439)
     assertEquals(true, after < before)
@@ -39,7 +40,7 @@ class PesTimestampWrapTest {
   fun `at 72 hours the PTS is the 90 kHz count modulo 2 to the 33`() {
     val atUs = 72L * 3_600 * 1_000_000
 
-    assertEquals((atUs * 9 / 100) % (1L shl 33), ptsOf(atUs))
+    assertEquals(((atUs + Pes.PRESENTATION_LEAD_US) * 9 / 100) % (1L shl 33), ptsOf(atUs))
   }
 
   private companion object {
