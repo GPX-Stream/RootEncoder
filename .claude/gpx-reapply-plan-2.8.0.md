@@ -1503,6 +1503,28 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       crashes close together, and a crash followed at once by a stream stop.
       Markers: `git grep -n "GPX R69"`.
 
+- [x] R70 — a video restart whose prepare throws keeps the timestamp baseline (gpxstream-app #1178,
+      its design's D-S6a; fork edits approved by Andy through 2026-12-03)
+      **The bug (by reading, not seen on a device).** `VideoEncoder.prepareStored`'s catch called
+      `stop()`, which zeroes `presentTimeUs`. A restart (`reset()`) or a scoped re-prepare that threw
+      there lost the baseline both video encoders share with the audio encoder. An encoder that had put
+      out no frame since its last start would then count its next video from about zero while the audio
+      counted from the origin.
+      **What changed.** The catch calls `stop(false)`, as R9 does elsewhere. `prepareStored` serves
+      four callers: `reset()` and the three public prepares. Each public prepare runs `stop()` first when the
+      encoder is prepared, which this does not change. A later full start sets `presentTimeUs` again
+      unless R9's continuous mode is on.
+      **Not changed.** `AudioEncoder.prepareAudioEncoder`'s catch still calls `stop()`. The consumer
+      answers an audio give-up with a full engine rebuild.
+      **Tests.** `VideoEncoderTimestampOriginTest`, "a restart whose prepare throws keeps the
+      baseline": red on `f165c2fdf`, green with the fix. It drives the real `reset()` with a codec
+      create that throws. Not bench-verified; nothing makes the PDT's prepare throw on demand.
+      `gradlew clean assembleDebug test --continue` on the Windows build machine: one failure,
+      `WhipConnectStopRaceTest` "a retry connect that lands inside a stop is dropped" (a timing test in
+      `whip`, which this change does not touch); `:whip:testDebugUnitTest --rerun-tasks` on its own then
+      passed.
+      Marker: `git grep -n "GPX R70"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
