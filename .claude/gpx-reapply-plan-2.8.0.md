@@ -1585,8 +1585,11 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       within M ms, sending video without one (N frames held)`, `Keyframe request at sender start
       failed: <reason>`. N counts the frames held since `start()`; M in the first line is the span of
       the current measurement.
-      **Tests.** `BaseSenderTest`, `SrtSenderTest`, `RtmpSenderHoldTest` and
-      `TransportConstructionTest`. The first two hold tests were red on `f165c2fdf`, whose `common`
+      **Tests.** `BaseSenderTest`, `SrtSenderTest`, `RtmpSenderHoldTest`, `WhipSenderHoldTest` and
+      `TransportConstructionTest`. `WhipSenderHoldTest` reads the packets a `WhipSender` writes with
+      no SRTP keys set: SPS, PPS and the keyframe go first, with no sound ahead of them. With the WHIP
+      sender's hold turned off it failed: sound and a delta frame went out first. It does not cover
+      SRTP, a real encoder's frames and stamps, or what a server relays. The first two hold tests were red on `f165c2fdf`, whose `common`
       module is the same as at this change's base `ab2565857`
       (`expected:<2> but was:<1>`, `expected:<2> but was:<4>`). `WhipSenderStopTest` sends only
       audio, so its sender now has video off. A test forces a frame being queued while `start()`
@@ -1597,7 +1600,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       `SrtSenderTest`. Earlier full and repeat runs of this change had two different
       `WhipConnectStopRaceTest` timing tests each fail once. Not bench-verified: the consumer's design
       lists the PDT checks. With R71 merged into this branch, the same command passed: 546 tests,
-      0 failures, 0 skipped.
+      0 failures, 0 skipped. `WhipSenderHoldTest` is later than the build the PDT ran; it and this
+      record are what it adds. With it, the same command passed: 547 tests, 0 failures, 0 skipped.
       Marker: `git grep -n "GPX R72"`.
 
 ## Correction to R14's scope
