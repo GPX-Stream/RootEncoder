@@ -1549,7 +1549,11 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Tests.** `Mpeg2TsClockTest` and one new `Mpeg2TsMuxerRecordControllerTest` test. Five of
       the six clock tests and the recording test failed on the old code; the never-backwards test
       passed there, because the JVM's clock reads 0. `PesTest` and `PesTimestampWrapTest` carry
-      the new bytes. Not bench-verified.
+      the new bytes. `gradlew clean assembleDebug test --continue` on the Windows build machine passed:
+      525 tests, 0 failures, 0 skipped. Two earlier runs on the way each had one failure,
+      `SrtSenderTest` with `Dispatchers.Main was accessed`. By reading: the sender's bitrate count calls
+      the main thread once 1 s has passed and that test sets none, so a slow run can hit it.
+      Not bench-verified.
       Markers: `git grep -n "GPX R71"`.
 
 ## Correction to R14's scope
