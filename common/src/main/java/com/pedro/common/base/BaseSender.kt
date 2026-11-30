@@ -46,7 +46,8 @@ abstract class BaseSender(
 
     // GPX R72 — the hold at sender start. The video and the audio thread both read and change it, so
     // [holdLock] covers each decision together with its enqueue: audio cannot see the hold ended
-    // before the keyframe is in the queue. No other lock of this sender is taken inside it.
+    // before the keyframe is in the queue. Inside it only the pool's and the queue's own locks are
+    // taken, and no callback runs. Clearing the queue takes it too.
     private val holdLock = Any()
     private var holding = false
     private var heldVideoFrames = 0
@@ -68,13 +69,17 @@ abstract class BaseSender(
     protected abstract suspend fun onRun()
     protected abstract suspend fun stopImp(clear: Boolean = true)
 
-    /** GPX R72 — whether this connection sends video. A sender with video off holds nothing. */
+    /**
+     * GPX R72 — whether this connection sends video. A sender with video off holds nothing. Runs under
+     * the hold's lock, so an override must not block or call out.
+     */
     protected open fun sendsVideo(): Boolean = true
 
     /**
      * GPX R72 — whether the packetizer can send a video frame now. One that drops every frame until
      * it has its parameter sets answers false until then, so the hold does not end on a keyframe that
-     * would be thrown away. Read on the encoder's threads.
+     * would be thrown away. Runs on the encoder's threads under the hold's lock, so an override must
+     * not block or call out.
      */
     protected open fun canSendVideo(): Boolean = true
 
@@ -86,35 +91,38 @@ abstract class BaseSender(
         keyframeRequest = request
     }
 
+    // GPX R72 — each frame is judged and queued under [holdLock]; the line it produces is logged
+    // outside it
     fun sendMediaFrame(buffer: ByteBuffer, info: MediaFrame.Info, type: MediaFrame.Type) {
         if (!running) return
-        val released = synchronized(holdLock) {
+        val line = synchronized(holdLock) {
             when (type) {
                 MediaFrame.Type.VIDEO -> sendVideoFrame(buffer, info)
-                MediaFrame.Type.AUDIO -> {
-                    sendAudioFrame(buffer, info)
-                    null
-                }
+                MediaFrame.Type.AUDIO -> sendAudioFrame(buffer, info)
             }
         }
-        if (released != null) Log.i(TAG, released)
+        if (line != null) Log.i(TAG, line)
     }
 
-    // GPX R72 — returns the line to log when this frame ends the hold. Called under [holdLock].
+    // GPX R72 — returns a line to log, or null. Called under [holdLock].
     private fun sendVideoFrame(buffer: ByteBuffer, info: MediaFrame.Info): String? {
-        if (!holding) {
-            enqueue(buffer, info, MediaFrame.Type.VIDEO)
-            return null
-        }
+        if (!holding) return enqueue(buffer, info, MediaFrame.Type.VIDEO)
         val timestamp = info.timestamp
         val canSend = canSendVideo()
         if (info.isKeyFrame && canSend) {
             val heldMs = if (hasHeldTimestamp) (timestamp - firstHeldTimestampUs).coerceAtLeast(0) / 1000 else 0
             // a full queue refuses it, and the hold stays for the next keyframe
-            if (!enqueue(buffer, info, MediaFrame.Type.VIDEO)) return null
+            enqueue(buffer, info, MediaFrame.Type.VIDEO)?.let { return it }
             holding = false
             audioFloorUs = timestamp
             return "First keyframe after holding $heldVideoFrames video frames ($heldMs ms)"
+        }
+        // Frames the sender cannot send do not count towards the limit, so once its parameter sets
+        // arrive the next keyframe still gets the whole limit.
+        if (!canSend) {
+            hasHeldTimestamp = false
+            heldVideoFrames++
+            return null
         }
         // The limit is measured on the held frames' own timestamps. A pause of the limit or more,
         // or a stamp behind the first one, starts the measurement again.
@@ -126,8 +134,8 @@ abstract class BaseSender(
             firstHeldTimestampUs = timestamp
         }
         lastHeldTimestampUs = timestamp
-        if (canSend && timestamp - firstHeldTimestampUs >= HOLD_LIMIT_US) {
-            if (!enqueue(buffer, info, MediaFrame.Type.VIDEO)) return null
+        if (timestamp - firstHeldTimestampUs >= HOLD_LIMIT_US) {
+            enqueue(buffer, info, MediaFrame.Type.VIDEO)?.let { return it }
             holding = false
             return "No keyframe within ${HOLD_LIMIT_US / 1000} ms, sending video without one " +
                 "($heldVideoFrames frames held)"
@@ -137,35 +145,41 @@ abstract class BaseSender(
     }
 
     // GPX R72 — sound does not go out before the picture. Called under [holdLock].
-    private fun sendAudioFrame(buffer: ByteBuffer, info: MediaFrame.Info) {
-        if (holding) return
+    private fun sendAudioFrame(buffer: ByteBuffer, info: MediaFrame.Info): String? {
+        if (holding) return null
         val floor = audioFloorUs
         if (floor != null) {
             // The queue orders by timestamp, so audio a little older than the keyframe would overtake
             // it. Audio older by the limit or more is a drifted clock, not a late frame, and passes.
             val behind = floor - info.timestamp
-            if (behind > 0 && behind < HOLD_LIMIT_US) return
+            if (behind > 0 && behind < HOLD_LIMIT_US) return null
             audioFloorUs = null
         }
-        enqueue(buffer, info, MediaFrame.Type.AUDIO)
+        return enqueue(buffer, info, MediaFrame.Type.AUDIO)
     }
 
-    private fun enqueue(buffer: ByteBuffer, info: MediaFrame.Info, type: MediaFrame.Type): Boolean {
+    // GPX R72 — null when the queue took the frame, otherwise the line to log
+    private fun enqueue(buffer: ByteBuffer, info: MediaFrame.Info, type: MediaFrame.Type): String? {
         val data = bufferPool.acquire(buffer.limit())
         val mediaFrame = MediaFrame(buffer.clone(data), info, type)
-        if (queue.trySend(mediaFrame)) return true
+        if (queue.trySend(mediaFrame)) return null
         bufferPool.release(mediaFrame.data)
-        when (type) {
+        return when (type) {
             MediaFrame.Type.VIDEO -> {
-                Log.i(TAG, "Video frame discarded")
                 droppedVideoFrames.incrementAndGet()
+                "Video frame discarded"
             }
             MediaFrame.Type.AUDIO -> {
-                Log.i(TAG, "Audio frame discarded")
                 droppedAudioFrames.incrementAndGet()
+                "Audio frame discarded"
             }
         }
-        return false
+    }
+
+    // GPX R72 — under [holdLock]: with a delay cache set, a clear that lands inside a trySend would
+    // leave it waiting on an emptied cache
+    private fun clearQueue() {
+        synchronized(holdLock) { queue.clear { bufferPool.release(it.data) } }
     }
 
     // GPX R72 — called under [holdLock].
@@ -209,7 +223,7 @@ abstract class BaseSender(
         // the armed hold
         synchronized(holdLock) {
             armHold()
-            queue.clear { bufferPool.release(it.data) }
+            clearQueue()
         }
         streamingStatsMonitor.reset()
         running = true
@@ -257,7 +271,7 @@ abstract class BaseSender(
             withTimeoutOrNull(1000.milliseconds) { job?.cancelAndJoin() }
         }
         job = null
-        queue.clear { bufferPool.release(it.data) }
+        clearQueue()
         bufferPool.clear()
     }
 
@@ -288,7 +302,7 @@ abstract class BaseSender(
     fun getQueueBytesOut(): Long = queue.getTotalSize()
 
     fun clearCache() {
-        queue.clear { bufferPool.release(it.data) }
+        clearQueue()
     }
 
     fun getSentAudioFrames(): Long = audioFramesSent.get()

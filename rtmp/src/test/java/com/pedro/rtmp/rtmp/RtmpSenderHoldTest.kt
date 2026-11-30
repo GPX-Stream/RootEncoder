@@ -32,12 +32,13 @@ class RtmpSenderHoldTest {
       val pps = ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1, 104, -18, 13, -117))
       sender.setVideoInfo(sps, pps, null)
       sender.video(3, isKeyFrame = false)
-      assertEquals(0, sender.getItemsInCache())
+      Thread.sleep(200) // the send loop is running: let it take anything that was queued
       assertEquals(0L, sender.getSentVideoFrames())
 
       sender.video(4, isKeyFrame = true)
       val end = System.currentTimeMillis() + 2_000
       while (sender.getSentVideoFrames() < 2L && System.currentTimeMillis() < end) Thread.sleep(10)
+      Thread.sleep(200)
       // the sequence header and the keyframe
       assertEquals(2L, sender.getSentVideoFrames())
     } finally {

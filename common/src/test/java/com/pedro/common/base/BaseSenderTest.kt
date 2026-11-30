@@ -7,9 +7,13 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * The sender copies each frame into a pooled array bigger than the frame itself. These tests lock
@@ -18,10 +22,15 @@ import java.nio.ByteBuffer
 class BaseSenderTest {
 
   private class FakeSender: BaseSender(Mockito.mock(ConnectChecker::class.java), "FakeSender") {
+    // GPX R72 — what the hold asks a sender
     var videoOn = true
     var packetizerReady = true
+    var whileJudging: () -> Unit = {}
     override fun sendsVideo(): Boolean = videoOn
-    override fun canSendVideo(): Boolean = packetizerReady
+    override fun canSendVideo(): Boolean {
+      whileJudging()
+      return packetizerReady
+    }
     override fun setVideoInfo(sps: ByteBuffer, pps: ByteBuffer?, vps: ByteBuffer?) {}
     override fun setAudioInfo(sampleRate: Int, isStereo: Boolean) {}
     override suspend fun onRun() {}
@@ -309,6 +318,45 @@ class BaseSenderTest {
       sender.video(3_600_000, isKeyFrame = true)
       assertEquals(listOf(3_600_000L), sender.queuedTimestamps())
     }
+
+  @Test
+  fun `held frames the sender cannot send do not count towards the limit`() =
+    withStartedSender({ packetizerReady = false }) { sender ->
+      sender.video(1, isKeyFrame = true)
+      sender.video(1_500_000)
+      sender.video(3_000_000)
+      sender.packetizerReady = true
+      sender.video(3_033_000)
+      assertEquals(0, sender.getItemsInCache())
+
+      sender.video(3_066_000, isKeyFrame = true)
+      assertEquals(listOf(3_066_000L), sender.queuedTimestamps())
+    }
+
+  // GPX R72 — a frame still being queued when the next start() comes is cleared with the old run
+  @Test
+  fun `a frame being queued while start clears does not reach the new connection`() = withStartedSender { sender ->
+    val judging = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    sender.whileJudging = {
+      judging.countDown()
+      release.await(10, TimeUnit.SECONDS)
+    }
+    val frameThread = thread { sender.video(1, isKeyFrame = true) }
+    assertTrue(judging.await(10, TimeUnit.SECONDS))
+    val startThread = thread { runBlocking { sender.start() } }
+    val end = System.currentTimeMillis() + 10_000
+    while (startThread.state != Thread.State.BLOCKED && System.currentTimeMillis() < end) Thread.sleep(5)
+    assertEquals(Thread.State.BLOCKED, startThread.state)
+
+    release.countDown()
+    frameThread.join(10_000)
+    startThread.join(10_000)
+    sender.whileJudging = {}
+    sender.video(2)
+
+    assertEquals(0, sender.getItemsInCache())
+  }
 
   @Test
   fun `a keyframe the full queue refuses leaves the hold armed`() = withStartedSender { sender ->

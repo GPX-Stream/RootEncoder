@@ -69,12 +69,13 @@ class SrtSenderTest {
             val pps = ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1, 104, -18, 13, -117))
             srtSender.setVideoInfo(sps, pps, null)
             video(3, false)
-            assertEquals(0, srtSender.getItemsInCache())
+            Thread.sleep(200) // the send loop is running: let it take anything that was queued
             assertEquals(0L, srtSender.getSentVideoFrames())
 
             video(4, true)
             val end = System.currentTimeMillis() + 2_000
             while (srtSender.getSentVideoFrames() == 0L && System.currentTimeMillis() < end) Thread.sleep(10)
+            Thread.sleep(200)
             assertEquals(1L, srtSender.getSentVideoFrames())
         } finally {
             srtSender.stop()

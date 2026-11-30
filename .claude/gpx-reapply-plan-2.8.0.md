@@ -1537,9 +1537,11 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       accepts a keyframe the packetizer can send (`canSendVideo`: the SRT and RTMP H264 and H265
       packetizers need their parameter sets). Audio stamped before that keyframe by less than the
       limit is discarded until the first audio frame that passes. If held video frames span 2 s
-      (`HOLD_LIMIT_US`, measured on their own timestamps) and the sender can send video, video and
-      audio flow as they come. A sender with video off (`sendsVideo`) holds nothing, and a sender
-      whose `start()` never ran is not armed. `setKeyframeRequest` runs once per `start()`, after
+      (`HOLD_LIMIT_US`, measured on their own timestamps), video and audio flow as they come, with
+      no audio filter. Frames held while the sender cannot send video do not count towards it, so
+      sets that arrive late still leave the whole limit for a keyframe. A sender with video off (`sendsVideo`) holds nothing, and a sender
+      whose `start()` never ran is not armed. The request set by `setKeyframeRequest` runs once per
+      `start()`, after
       `running = true` and before the send loop, with a `RuntimeException` guard. `SrtClient`,
       `RtmpClient` and `WhipClient` expose it, and `GenericTransport` (SRT, RTMP) and `WhipTransport`
       connect it to `StreamClientListener.onRequestKeyframe`. RTSP, UDP and the non-transport stream
@@ -1549,10 +1551,12 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       failed: <reason>`. N counts the frames held since `start()`; M in the first line is the span of
       the current measurement.
       **Tests.** `BaseSenderTest`, `SrtSenderTest`, `RtmpSenderHoldTest` and
-      `TransportConstructionTest`. The first two hold tests were red on `f165c2fdf`
+      `TransportConstructionTest`. The first two hold tests were red on `f165c2fdf`, whose `common`
+      module is the same as at this change's base `ab2565857`
       (`expected:<2> but was:<1>`, `expected:<2> but was:<4>`). `WhipSenderStopTest` sends only
-      audio, so its sender now has video off. No test forces a frame offered while `start()` is
-      clearing the queue. `gradlew clean assembleDebug test --continue` on the Windows build machine
+      audio, so its sender now has video off. A test forces a frame being queued while `start()`
+      waits to clear; no test forces one that arrives after the clear and before `running` is set.
+      `gradlew clean assembleDebug test --continue` on the Windows build machine
       passed: 537 tests, 0 failures, 0 skipped. Not bench-verified: the consumer's design lists the
       PDT checks.
       Marker: `git grep -n "GPX R72"`.
