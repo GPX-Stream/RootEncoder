@@ -1605,6 +1605,26 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       record are what it adds. With it, the same command passed: 547 tests, 0 failures, 0 skipped.
       Marker: `git grep -n "GPX R72"`.
 
+- [x] R73 — the live microphone record's timestamp is exposed (gpxstream-app #1167; fork edit approved by
+      Andy 2026-11-26, "Yes, build it"; design `gpxstream-app` `docs/design/1167_audio_capture_timing.md`,
+      section 1)
+      **Why.** Sound the platform does not deliver while it rebuilds a capture leaves no trace in the
+      PCM. Under Opus the encoder stamps by counting samples, so the sound ends up ahead of the picture.
+      `AudioRecord.getTimestamp` says when a sample position was captured, which shows the loss.
+      **What changed.** `MicrophoneManager.getTimestamp` and `MicrophoneSource.getTimestamp` forward to the
+      live record. With no record (none created, stopped, or internal-audio mode) they answer
+      `ERROR_INVALID_OPERATION`. They catch nothing: a record released by a `stop()` whose 200 ms wait timed
+      out throws. Neither is `synchronized`, because `stop()` holds that lock while it waits for the
+      capture thread, which is the thread meant to call them. Nothing in the fork calls them.
+      **Tests.** `MicrophoneTimestampTest`: 6 tests, with a test subclass of `AudioRecord`. Not
+      bench-verified. For the bench: the consumer's #1167 retest.
+      With R71 and R72 merged into this branch, `gradlew clean assembleDebug test --continue` on the
+      Windows build machine passed: 553 tests, 0 failures, 0 skipped. With R74 and R75 merged in as well,
+      `gradlew testDebugUnitTest test --continue` on a Mac ran 563 tests with 16 failures: the two
+      `UdpStreamSocketSenderHostTest` tests and the `WhipConnectStopRaceTest` tests, which also fail on
+      `gpx-alpha1` without R73 on that Mac. `MicrophoneTimestampTest` passed.
+      Markers: `git grep -n "GPX R73"`.
+
 - [x] R74 — a stream with no audio source starts, and a failed start can be retried (gpxstream-app
       #1233; fork edit covered by Andy's approval of fork edits through 2026-12-03). R73 is the
       microphone-timestamp change on its own branch (RootEncoder PR #26).

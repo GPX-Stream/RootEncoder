@@ -21,6 +21,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
+import android.media.AudioTimestamp;
 import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
 import android.os.Build;
@@ -250,6 +251,23 @@ public class MicrophoneManager {
       return false;
     }
     return audioRecord.setPreferredDevice(deviceInfo);
+  }
+
+  // GPX R73: the live capture's own timestamp, for a consumer that checks the samples against the clock.
+  /**
+   * {@link AudioRecord#getTimestamp(AudioTimestamp, int)} of the microphone's record, unchanged, or
+   * {@link AudioRecord#ERROR_INVALID_OPERATION} with no record (none created, or stopped). In internal
+   * audio mode there is no microphone record.
+   *
+   * Meant for the capture thread, from inside the data callback. It must not be synchronized:
+   * {@link #stop()} holds this object's lock while it waits for that thread, which would then wait for
+   * the lock. A record released by a stop that stopped waiting throws, which reaches the caller.
+   */
+  @RequiresApi(api = Build.VERSION_CODES.N)
+  public int getTimestamp(AudioTimestamp outTimestamp, int timebase) {
+    AudioRecord record = audioRecord;
+    if (record == null) return AudioRecord.ERROR_INVALID_OPERATION;
+    return record.getTimestamp(outTimestamp, timebase);
   }
 
   public void mute() {
