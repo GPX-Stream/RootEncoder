@@ -323,3 +323,5 @@ build result, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 
 **R74 (gpxstream-app #1233): a stream with no audio source starts, and a failed start can be retried.**
 The record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R75 (gpxstream-app #1171): the held-time figure in the first-keyframe log line.** The record, with the test for a frame that arrives after the clear, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

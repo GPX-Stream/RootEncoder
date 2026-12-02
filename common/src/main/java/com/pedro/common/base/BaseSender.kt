@@ -54,6 +54,10 @@ abstract class BaseSender(
     private var hasHeldTimestamp = false
     private var firstHeldTimestampUs = 0L
     private var lastHeldTimestampUs = 0L
+    // GPX R75 — the first video frame held since start, for the log line only. The limit never reads it:
+    // [firstHeldTimestampUs] restarts when the sender could not send, this one does not.
+    private var hasFirstSeenTimestamp = false
+    private var firstSeenTimestampUs = 0L
     // the keyframe that ended the hold, until the first audio frame the filter lets through
     private var audioFloorUs: Long? = null
 
@@ -109,8 +113,12 @@ abstract class BaseSender(
         if (!holding) return enqueue(buffer, info, MediaFrame.Type.VIDEO)
         val timestamp = info.timestamp
         val canSend = canSendVideo()
+        if (!hasFirstSeenTimestamp) {
+            hasFirstSeenTimestamp = true
+            firstSeenTimestampUs = timestamp
+        }
         if (info.isKeyFrame && canSend) {
-            val heldMs = if (hasHeldTimestamp) (timestamp - firstHeldTimestampUs).coerceAtLeast(0) / 1000 else 0
+            val heldMs = (timestamp - firstSeenTimestampUs).coerceAtLeast(0) / 1000
             // a full queue refuses it, and the hold stays for the next keyframe
             enqueue(buffer, info, MediaFrame.Type.VIDEO)?.let { return it }
             holding = false
@@ -187,6 +195,7 @@ abstract class BaseSender(
         holding = sendsVideo()
         heldVideoFrames = 0
         hasHeldTimestamp = false
+        hasFirstSeenTimestamp = false
         audioFloorUs = null
     }
 
