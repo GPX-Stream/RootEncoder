@@ -953,7 +953,8 @@ abstract class StreamBase(
       val startTs = streamClock.startTimestampUs(TimeUtils.getCurrentTimeMicro())
       videoEncoder.start(startTs)
       if (differentRecordResolution) videoEncoderRecord.start(startTs)
-      audioEncoder.start(startTs)
+      // GPX R74 — see audioRequested.
+      if (audioRequested) audioEncoder.start(startTs)
       glInterface.addMediaCodecSurface(videoEncoder.inputSurface)
       if (differentRecordResolution) glInterface.addMediaCodecRecordSurface(videoEncoderRecord.inputSurface)
     } catch (e: RuntimeException) {
@@ -964,9 +965,27 @@ abstract class StreamBase(
       } finally {
         sourcesRunning = false
       }
+      // GPX R74 — stopSourcesImp stops every encoder, and a stopped encoder is no longer prepared.
+      // Nothing else prepares them again after a failed start, because stopStream only runs for a
+      // stream that is streaming, so the retry would fail on "not prepared yet" for ever.
+      try {
+        prepareEncoders()
+      } catch (cleanup: RuntimeException) {
+        e.addSuppressed(cleanup)
+      }
       throw e
     }
   }
+
+  /**
+   * GPX R74 — whether anything asked for audio. An audio source of [NoAudioSource] is how a caller
+   * says "no audio": it never calls [prepareAudio], so the audio encoder is never prepared and must
+   * not be started or re-prepared with the encoder's default values. [startRecord] already reads the
+   * same fact to choose its tracks. A caller that did ask for audio and did not prepare it still
+   * fails the start with the encoder's own "not prepared yet".
+   */
+  private val audioRequested: Boolean
+    get() = audioSource !is NoAudioSource
 
   // GPX R30 — synchronized for the same reason as startSources.
   private fun stopSources() = synchronized(lifecycleLock) {
@@ -1171,7 +1190,8 @@ abstract class StreamBase(
       reconcileRecordCodecAfterReplay(result)
       if (!result) return false
     }
-    return videoEncoder.prepareVideoEncoder() && audioEncoder.prepareAudioEncoder()
+    // GPX R74 — see audioRequested.
+    return videoEncoder.prepareVideoEncoder() && (!audioRequested || audioEncoder.prepareAudioEncoder())
   }
 
   private val getAacData: GetAudioData = object : GetAudioData {
