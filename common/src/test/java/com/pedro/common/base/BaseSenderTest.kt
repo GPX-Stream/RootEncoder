@@ -26,7 +26,12 @@ class BaseSenderTest {
     var videoOn = true
     var packetizerReady = true
     var whileJudging: () -> Unit = {}
-    override fun sendsVideo(): Boolean = videoOn
+    // GPX R75 — runs inside start()'s lock section, between the arming and the clear
+    var whileArming: () -> Unit = {}
+    override fun sendsVideo(): Boolean {
+      whileArming()
+      return videoOn
+    }
     override fun canSendVideo(): Boolean {
       whileJudging()
       return packetizerReady
@@ -417,6 +422,35 @@ class BaseSenderTest {
     sender.video(1, isKeyFrame = true)
 
     assertEquals(listOf(1L), sender.queuedTimestamps())
+  }
+
+  // GPX R75 — a frame that passed the running check before start() cleared it can only take the lock
+  // after the clear. start() is parked inside its lock section by the hook in sendsVideo(), and
+  // forceRunning() puts the sender in the state such a frame saw.
+  @Test
+  fun `a frame that reaches the lock after start clears meets the armed hold`() = withStartedSender { sender ->
+    sender.video(1, isKeyFrame = true)
+    val arming = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    sender.whileArming = {
+      sender.forceRunning()
+      arming.countDown()
+      release.await(10, TimeUnit.SECONDS)
+    }
+    val startThread = thread { runBlocking { sender.start() } }
+    assertTrue(arming.await(10, TimeUnit.SECONDS))
+    val frameThread = thread { sender.video(2) }
+    val end = System.currentTimeMillis() + 10_000
+    while (frameThread.state != Thread.State.BLOCKED && System.currentTimeMillis() < end) Thread.sleep(5)
+    assertEquals(Thread.State.BLOCKED, frameThread.state)
+    sender.whileArming = {}
+
+    release.countDown()
+    startThread.join(10_000)
+    frameThread.join(10_000)
+
+    assertEquals("the old run's keyframe is cleared and the delta frame is held", 0, sender.getItemsInCache())
+    assertEquals(0L, sender.getDroppedVideoFrames())
   }
 
   // GPX R75 — the line reports how long video was held, also when the sender could not send

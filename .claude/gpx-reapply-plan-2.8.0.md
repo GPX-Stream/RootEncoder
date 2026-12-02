@@ -1594,7 +1594,7 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       module is the same as at this change's base `ab2565857`
       (`expected:<2> but was:<1>`, `expected:<2> but was:<4>`). `WhipSenderStopTest` sends only
       audio, so its sender now has video off. A test forces a frame being queued while `start()`
-      waits to clear; no test forces one that arrives after the clear and before `running` is set (R75 records why).
+      waits to clear; no test forces one that arrives after the clear and before `running` is set (R75 adds one).
       `gradlew clean assembleDebug test --continue` on the Windows build machine
       passed: 539 tests, 0 failures, 0 skipped. `SrtInboundSilenceTest` now waits in its tearDown for
       the client's stop to end: a late callback after `resetMain` failed the slower R72 hold test in
@@ -1638,22 +1638,23 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
 - [x] R75 — the two R72 leftovers (gpxstream-app #1171; fork edit covered by Andy's approval of fork
       edits through 2026-12-03)
       **The log line.** `First keyframe after holding N video frames (M ms)` read M from the limit's
-      measurement, which restarts when the sender could not send video, so it showed 0 ms after such
-      frames although N frames were held. M is now the span from the first video frame held since
+      measurement, which restarts when the sender could not send video, so it could show 0 ms, or too
+      short a time, after such frames although N frames were held. M is now the span from the first video frame held since
       `start()` to the keyframe, in its own field that the limit never reads. The limit is unchanged.
-      **The frame after the clear.** Not forced by a test, on purpose. `sendMediaFrame` returns at once
-      while `running` is false, and `start()` clears `running` first and sets it only after the clear,
-      so a frame can only reach the queue during that window if it passed the `running` check earlier
-      and then waits for `holdLock`. A test cannot choose whether that frame or `start()` takes the lock
-      first: a JVM monitor has no order, and the check sits before the lock, with no seam between them.
-      Each order is judged correctly by the code: before the clear the frame is cleared with the old run
-      (`a frame being queued while start clears does not reach the new connection` forces that one);
-      after it the frame meets the armed hold, the path `a sender started after the keyframe does not
-      send a delta frame first` runs. A test for the second order would be a race that passes on either
-      result, so none is added.
-      **Test.** `BaseSenderTest`, `the first keyframe line reports the held time after frames the sender
-      could not send` (failed on the previous code: 1000 ms where 2000 ms was held). The fork's unit
-      tests passed (`./gradlew testDebugUnitTest --continue`). Not bench-verified.
+      **The frame after the clear.** Now forced by a test. `sendMediaFrame` returns at once while `running`
+      is false, so a frame can reach the queue after the clear only if it passed the `running` check earlier
+      and then waited for `holdLock`. The test parks `start()` inside its lock section (a hook in
+      `sendsVideo()`, which `armHold()` calls under the lock), sets `running` as such a frame saw it, starts
+      the frame thread, waits until it is blocked on the lock, and lets `start()` go on: the frame takes the
+      lock after the clear, meets the armed hold and is held, and the old run's keyframe is gone. Its limit:
+      it fixes the order by parking `start()`, so it would not catch a change that arms the hold in a
+      second lock section after the clear.
+      **Tests.** `BaseSenderTest`: `the first keyframe line reports the held time after frames the sender
+      could not send` (failed on the previous code: 1000 ms where 2000 ms was held) and `a frame that
+      reaches the lock after start clears meets the armed hold` (passes on the previous code too: it covers
+      a window no test forced before). M is clamped at 0, so a keyframe stamped behind the first held frame
+      reads 0 ms. The unit tests of common, encoder, library, rtmp, srt, whip, rtsp and udp passed. Not
+      bench-verified.
       Marker: `grep -rn "GPX R75"`.
 
 ## Correction to R14's scope
