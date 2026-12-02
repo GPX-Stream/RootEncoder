@@ -418,4 +418,29 @@ class BaseSenderTest {
 
     assertEquals(listOf(1L), sender.queuedTimestamps())
   }
+
+  // GPX R75 — the line reports how long video was held, also when the sender could not send
+  // video for part of that time
+  @Test
+  fun `the first keyframe line reports the held time after frames the sender could not send`() {
+    val lines = mutableListOf<String>()
+    Mockito.mockStatic(android.util.Log::class.java).use { log ->
+      log.`when`<Int> { android.util.Log.i(Mockito.anyString(), Mockito.anyString()) }.thenAnswer {
+        lines.add(it.getArgument(1))
+        0
+      }
+      withStartedSender({ packetizerReady = false }) { sender ->
+        sender.video(1_000_000)
+        sender.video(1_500_000)
+        sender.packetizerReady = true
+        sender.video(2_000_000)
+        sender.video(3_000_000, isKeyFrame = true)
+      }
+    }
+
+    assertEquals(
+      listOf("First keyframe after holding 3 video frames (2000 ms)"),
+      lines.filter { it.startsWith("First keyframe") },
+    )
+  }
 }
