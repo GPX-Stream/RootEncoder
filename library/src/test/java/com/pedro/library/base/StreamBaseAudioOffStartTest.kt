@@ -146,6 +146,19 @@ class StreamBaseAudioOffStartTest {
   }
 
   @Test
+  fun `an encoder nobody prepared is not prepared quietly for the retry`() {
+    val stream = newStream(audioOn = true)
+    audio.encoder.setBase("prepared", false)
+    val before = audio.prepares
+
+    failure { stream.startStream("rtmp://example/live") }
+    val second = failure { stream.startStream("rtmp://example/live") }
+
+    assertTrue(second.message, second.message!!.contains("not prepared yet"))
+    assertEquals(before, audio.prepares)
+  }
+
+  @Test
   fun `a start that fails leaves the encoders prepared so the retry can start`() {
     val stream = newStream(audioOn = false)
     doThrow(IllegalStateException("camera lost")).whenever(stream.glInterfaceForTest()).start()

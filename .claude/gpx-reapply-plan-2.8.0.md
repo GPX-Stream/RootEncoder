@@ -1620,11 +1620,13 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       true, so the encoder's default 32 kHz values are never prepared for a stream that asked for no
       audio. A caller that asked for audio and did not prepare it still gets the encoder's own
       `not prepared yet`. When `startSources()` fails, its cleanup now ends with `prepareEncoders()`,
-      so the encoders are prepared again for the retry; a throw from it is added as suppressed.
+      so the encoders are prepared again for the retry, but only those that were prepared before the
+      start: an encoder nobody prepared is not prepared with its defaults, and keeps failing the start.
+      A throw from the re-prepare is added as suppressed, and a `false` is logged.
       **Not changed.** Swapping the audio source from `NoAudioSource` to a real one on a prepared
       stream does not prepare the audio encoder. The app chooses the source when it builds the engine and
       does not call `changeAudioSource` (checked in its tree, 2026-12-01).
-      **Tests.** `StreamBaseAudioOffStartTest`: real `BaseEncoder` objects (spied), with only the
+      **Tests.** `StreamBaseAudioOffStartTest` (eight tests): real `BaseEncoder` objects (spied), with only the
       prepare calls and the subclass `start(boolean)` stood in. On the unfixed branch the start with
       audio off, the second start after a stop, and the recording start threw
       `AudioEncoder not prepared yet`, and the failed-start test found the video encoder unprepared.

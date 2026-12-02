@@ -942,6 +942,12 @@ abstract class StreamBase(
     if ((recoveryExecutor as? ExecutorService)?.isShutdown == true) {
       recoveryExecutor = newRecoveryExecutor()
     }
+    // GPX R74 — replay only what the caller prepared. prepareEncoders() re-uses stored values, which
+    // for an encoder nobody prepared are the encoder's defaults, so a never-prepared encoder must keep
+    // failing the start loudly instead of being prepared quietly for the retry.
+    val replayable = videoEncoder.isPrepared &&
+      (!differentRecordResolution || videoEncoderRecord.isPrepared) &&
+      (!audioRequested || audioEncoder.isPrepared)
     sourcesRunning = true
     try {
       // GPX R45 — lifecycleLock is already held here; startVideoSourceIfNeeded() takes
@@ -968,10 +974,12 @@ abstract class StreamBase(
       // GPX R74 — stopSourcesImp stops every encoder, and a stopped encoder is no longer prepared.
       // Nothing else prepares them again after a failed start, because stopStream only runs for a
       // stream that is streaming, so the retry would fail on "not prepared yet" for ever.
-      try {
-        prepareEncoders()
-      } catch (cleanup: RuntimeException) {
-        e.addSuppressed(cleanup)
+      if (replayable) {
+        try {
+          if (!prepareEncoders()) Log.w("StreamBase", "re-prepare after a failed start returned false")
+        } catch (cleanup: RuntimeException) {
+          e.addSuppressed(cleanup)
+        }
       }
       throw e
     }
