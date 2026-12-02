@@ -1622,8 +1622,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       `not prepared yet`. When `startSources()` fails, its cleanup now ends with `prepareEncoders()`,
       so the encoders are prepared again for the retry; a throw from it is added as suppressed.
       **Not changed.** Swapping the audio source from `NoAudioSource` to a real one on a prepared
-      stream does not prepare the audio encoder; the app builds its engine again for an audio setting
-      change.
+      stream does not prepare the audio encoder. The app chooses the source when it builds the engine and
+      does not call `changeAudioSource` (checked in its tree, 2026-12-01).
       **Tests.** `StreamBaseAudioOffStartTest`: real `BaseEncoder` objects (spied), with only the
       prepare calls and the subclass `start(boolean)` stood in. On the unfixed branch the start with
       audio off, the second start after a stop, and the recording start threw
