@@ -320,3 +320,6 @@ record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. No
 
 **R72 (gpxstream-app #1171): the first video of each connection is a keyframe.** The record, with its
 build result, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R74 (gpxstream-app #1233): a stream with no audio source starts, and a failed start can be retried.**
+The record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

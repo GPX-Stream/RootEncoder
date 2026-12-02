@@ -1604,6 +1604,36 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       record are what it adds. With it, the same command passed: 547 tests, 0 failures, 0 skipped.
       Marker: `git grep -n "GPX R72"`.
 
+- [x] R74 — a stream with no audio source starts, and a failed start can be retried (gpxstream-app
+      #1233; fork edit covered by Andy's approval of fork edits through 2026-12-03). R73 is the
+      microphone-timestamp change on its own branch (RootEncoder PR #26).
+      **The bug.** The app says "no audio" by giving `StreamBase` a `NoAudioSource` and never calling
+      `prepareAudio`. `startSources()` still called `audioEncoder.start`, and `BaseEncoder.start(long)`
+      throws `AudioEncoder not prepared yet` for an encoder that was never prepared, so the stream
+      never connected and neither did a recording. The same function's failure cleanup stops every
+      encoder, which marks each one unprepared, and `stopStream()` (the only place that prepares them
+      again) does not run for a stream that failed to start. Every retry then failed on
+      `VideoEncoder not prepared yet`.
+      **What changed.** `StreamBase.audioRequested` is false when the audio source is a
+      `NoAudioSource`, the same fact `startRecord` reads to choose its tracks. `startSources()` starts
+      the audio encoder only when it is true, and `prepareEncoders()` re-prepares it only when it is
+      true, so the encoder's default 32 kHz values are never prepared for a stream that asked for no
+      audio. A caller that asked for audio and did not prepare it still gets the encoder's own
+      `not prepared yet`. When `startSources()` fails, its cleanup now ends with `prepareEncoders()`,
+      so the encoders are prepared again for the retry, but only those that were prepared before the
+      start: an encoder nobody prepared is not prepared with its defaults, and keeps failing the start.
+      A throw from the re-prepare is added as suppressed, and a `false` is logged.
+      **Not changed.** Swapping the audio source from `NoAudioSource` to a real one on a prepared
+      stream does not prepare the audio encoder. The app chooses the source when it builds the engine and
+      does not call `changeAudioSource` (checked in its tree, 2026-12-01).
+      **Tests.** `StreamBaseAudioOffStartTest` (eight tests): real `BaseEncoder` objects (spied), with only the
+      prepare calls and the subclass `start(boolean)` stood in. On the unfixed branch the start with
+      audio off, the second start after a stop, and the recording start threw
+      `AudioEncoder not prepared yet`, and the failed-start test found the video encoder unprepared.
+      The audio-on controls passed before and after. `./gradlew :library:testDebugUnitTest` passed.
+      Not bench-verified: the consumer's issue lists the PDT checks.
+      Marker: `git grep -n "GPX R74"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
