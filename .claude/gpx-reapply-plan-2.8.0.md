@@ -1619,7 +1619,10 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Tests.** `MicrophoneTimestampTest`: 6 tests, with a test subclass of `AudioRecord`. Not
       bench-verified. For the bench: the consumer's #1167 retest.
       With R71 and R72 merged into this branch, `gradlew clean assembleDebug test --continue` on the
-      Windows build machine passed: 553 tests, 0 failures, 0 skipped.
+      Windows build machine passed: 553 tests, 0 failures, 0 skipped. With R74 and R75 merged in as well,
+      `gradlew testDebugUnitTest test --continue` on a Mac ran 563 tests with 16 failures: the two
+      `UdpStreamSocketSenderHostTest` tests and the `WhipConnectStopRaceTest` tests, which also fail on
+      `gpx-alpha1` without R73 on that Mac. `MicrophoneTimestampTest` passed.
       Markers: `git grep -n "GPX R73"`.
 
 - [x] R74 — a stream with no audio source starts, and a failed start can be retried (gpxstream-app
