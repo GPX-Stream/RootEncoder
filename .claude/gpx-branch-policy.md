@@ -328,3 +328,5 @@ behaviour change. The record is in `.claude/gpx-reapply-plan-2.8.0.md`. Not benc
 The record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 
 **R75 (gpxstream-app #1171): the held-time figure in the first-keyframe log line.** The record, with the test for a frame that arrives after the clear, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R76 (gpxstream-app #1167): a microphone record is released when its stop throws.** The record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
