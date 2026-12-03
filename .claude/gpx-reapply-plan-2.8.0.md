@@ -1677,6 +1677,21 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       bench-verified.
       Marker: `grep -rn "GPX R75"`.
 
+- [x] R76 — a microphone record is released when its stop throws (gpxstream-app #1167; fork edit covered by
+      Andy's approval of fork edits through 2026-12-03)
+      **Why.** `MicrophoneManager.stop()` called `audioRecord.stop()` and `release()` in a row. A throw from
+      the stop skipped the release, the internal-audio record and both post-process effects, and the next
+      `createMicrophone` replaced the field, so the record was never released.
+      **What changed.** `stop()` releases each record in a `finally` and drops its field, and a throw from the
+      microphone record still stops and releases the internal record and the effects. The throw still
+      reaches the caller. If both records' stops throw (mix mode), the caller gets the internal record's.
+      `MicrophoneManagerManual` inherits this.
+      **Tests.** `MicrophoneStopReleaseTest`: 4 tests with a test subclass of `AudioRecord`; the 3 with a
+      throwing stop fail without the change. The release of the post-process effects is not covered by a
+      test. `gradlew clean assembleDebug test --continue` on the Mac passed: 567 tests, 0 failures,
+      0 skipped. Not bench-verified; no way to make the platform's stop throw on the PDT is known.
+      Marker: `git grep -n "GPX R76"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

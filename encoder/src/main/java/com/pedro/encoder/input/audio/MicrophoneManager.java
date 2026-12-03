@@ -352,25 +352,36 @@ public class MicrophoneManager {
         Thread.currentThread().interrupt();
       }
     }
-    if (audioRecord != null) {
-      audioRecord.setRecordPositionUpdateListener(null);
-      audioRecord.stop();
-      audioRecord.release();
+    // GPX R76: a record whose stop throws is still released and dropped, and so is everything after it.
+    // The throw reaches the caller.
+    try {
+      stopAndRelease(audioRecord);
+    } finally {
       audioRecord = null;
-    }
-    if (audioRecordDevice != null) {
-      audioRecordDevice.setRecordPositionUpdateListener(null);
-      audioRecordDevice.stop();
-      audioRecordDevice.release();
-      audioRecordDevice = null;
-    }
-    if (audioPostProcessEffect != null) {
-      audioPostProcessEffect.release();
-    }
-    if (audioPostProcessEffectDevice != null) {
-      audioPostProcessEffectDevice.release();
+      try {
+        stopAndRelease(audioRecordDevice);
+      } finally {
+        audioRecordDevice = null;
+        if (audioPostProcessEffect != null) {
+          audioPostProcessEffect.release();
+        }
+        if (audioPostProcessEffectDevice != null) {
+          audioPostProcessEffectDevice.release();
+        }
+      }
     }
     Log.i(TAG, "Microphone stopped");
+  }
+
+  // GPX R76: the record is released whether or not its stop throws.
+  private void stopAndRelease(AudioRecord record) {
+    if (record == null) return;
+    try {
+      record.setRecordPositionUpdateListener(null);
+      record.stop();
+    } finally {
+      record.release();
+    }
   }
 
   /**
