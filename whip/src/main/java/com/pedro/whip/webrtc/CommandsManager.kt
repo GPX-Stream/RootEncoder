@@ -196,7 +196,9 @@ class CommandsManager {
         return answer
     }
 
-    fun writeDelete(): RequestResponse {
+    // GPX R77 — the DELETE as a call that holds its address, headers and certificates, so it can run
+    // after clear() has dropped the session url.
+    fun prepareDelete(): () -> RequestResponse {
         val uri = sessionUrl?.let {
             if (it.startsWith("http", true)) it
             else "${if (tlsEnabled) "https" else "http"}://$urlHost:$port/${it.removePrefix("/")}"
@@ -204,16 +206,15 @@ class CommandsManager {
         val headers = mutableMapOf<String, String>().apply {
             if (!token.isNullOrEmpty() && shouldSendAuth) put("Authorization", "Bearer $token")
         }
-        return Requests.makeRequest(
-            uri,
-            "DELETE",
-            headers,
-            null,
-            timeout,
-            tlsEnabled,
-            certificates
-        )
+        val timeout = timeout
+        val tlsEnabled = tlsEnabled
+        val certificates = certificates
+        return {
+            Requests.makeRequest(uri, "DELETE", headers, null, timeout, tlsEnabled, certificates)
+        }
     }
+
+    fun writeDelete(): RequestResponse = prepareDelete()()
 
     private suspend fun getStunCandidates(
         socketType: SocketType,
