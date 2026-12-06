@@ -1700,7 +1700,11 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       delayed the disconnect report by up to the connection timeouts.
       **What changed.** `CommandsManager.prepareDelete()` captures the request state and returns the call;
       `writeDelete()` runs it. `teardown()` closes the DTLS connection and sender, then starts the DELETE on
-      `Dispatchers.IO` and reports `onDisconnect()` at once. A DELETE error is logged as before.
+      `Dispatchers.IO` and reports `onDisconnect()` at once, on a user stop and on a retry teardown alike.
+      A DELETE error is logged as before. `onDisconnect()` no longer means the server session is gone: a
+      connect started from it can reach the server while the old DELETE is in flight. Not checked: whether
+      Millicast gives a second publish the same session address (it would need a stop and an immediate
+      restart on the bench). A read-only review of 2026-12-06 was positive.
       **Tests.** `WhipConnectStopRaceTest`: a stop reports disconnected within 1 s while a 3 s DELETE is
       still in flight, and the DELETE still arrives at the session path. It fails on the old code. The
       `:whip` unit tests pass. A 10-stop check on the bench PDT (Ethernet, Millicast) timed the DELETE at
