@@ -1692,6 +1692,26 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       0 skipped. Not bench-verified; no way to make the platform's stop throw on the PDT is known.
       Marker: `git grep -n "GPX R76"`.
 
+- [x] R77 — a stop reports disconnected without waiting for the WHIP DELETE (gpxstream-app #1230; fork edit
+      covered by Andy's ruling of 2026-12-06 to ship it)
+      **Why.** `WhipClient.teardown()` sent the DELETE inside `withTimeoutOrNull(100.milliseconds)`, but
+      `writeDelete()` is a blocking `HttpURLConnection` call (5 s connect and read timeouts) that a coroutine
+      timeout cannot interrupt. `onDisconnect()` fired only after it returned, so a slow or unreachable server
+      delayed the disconnect report by up to the connection timeouts.
+      **What changed.** `CommandsManager.prepareDelete()` captures the request state and returns the call;
+      `writeDelete()` runs it. `teardown()` closes the DTLS connection and sender, then starts the DELETE on
+      `Dispatchers.IO` and reports `onDisconnect()` at once, on a user stop and on a retry teardown alike.
+      A DELETE error is logged as before. `onDisconnect()` no longer means the server session is gone: a
+      connect started from it can reach the server while the old DELETE is in flight. Not checked: whether
+      Millicast gives a second publish the same session address (it would need a stop and an immediate
+      restart on the bench). A read-only review of 2026-12-06 was positive.
+      **Tests.** `WhipConnectStopRaceTest`: a stop reports disconnected within 1 s while a 3 s DELETE is
+      still in flight, and the DELETE still arrives at the session path. It fails on the old code. The
+      `:whip` unit tests pass. A 10-stop check on the bench PDT (Ethernet, Millicast) timed the DELETE at
+      80 to 115 ms and did not reproduce the slow close, so this fixes a cause that is plausible but not
+      reproduced.
+      Marker: `git grep -n "GPX R77"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

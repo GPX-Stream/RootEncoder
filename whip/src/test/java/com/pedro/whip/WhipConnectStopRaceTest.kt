@@ -93,6 +93,11 @@ class WhipConnectStopRaceTest {
     private val peerFingerprint = MessageDigest.getInstance("SHA-256").digest(cert.certificate.encoded)
       .joinToString(":") { "%02X".format(it) }
     @Volatile private var closed = false
+    // GPX R77 — how long the ingest holds a DELETE before it answers, and how many DELETEs it has
+    // received, with the session path of the last one.
+    @Volatile var deleteDelayMs = 0L
+    val deletes = AtomicInteger(0)
+    @Volatile var lastDeletePath: String? = null
     @Volatile private var dtlsServer: DtlsServerConnection? = null
     private val localIp = localIp
 
@@ -124,6 +129,11 @@ class WhipConnectStopRaceTest {
           ex.sendResponseHeaders(201, body.size.toLong())
           ex.responseBody.write(body)
         } else {
+          if (ex.requestMethod == "DELETE") {
+            lastDeletePath = ex.requestURI.path
+            deletes.incrementAndGet()
+            Thread.sleep(deleteDelayMs)
+          }
           ex.sendResponseHeaders(200, -1)
         }
       }
@@ -610,6 +620,36 @@ class WhipConnectStopRaceTest {
       assertEquals("the retry connect never ran", 1, checker.startedUrls.size)
       assertFalse(client.isStreaming)
       assertFalse(running(client))
+      assertEquals(emptyList<String>(), checker.failures.toList())
+    } finally {
+      stopLeakedSender(client)
+    }
+  }
+
+  /**
+   * GPX R77 — a stop does not wait for the ingest's answer to the WHIP DELETE. The ingest here holds
+   * the DELETE for 3 s: `onDisconnect` still arrives within a second of `disconnect()`, and the
+   * DELETE still reaches the ingest, at the session the offer's answer named.
+   */
+  @Test
+  fun `a stop reports disconnected while a slow DELETE is still in flight`() {
+    val checker = GatedChecker().apply { releaseSuccess.countDown() }
+    val client = client(checker)
+    ingest!!.deleteDelayMs = 3_000
+    try {
+      client.connect(ingest!!.url)
+      waitUntil("running") { running(client) }
+
+      val stopAt = System.nanoTime()
+      client.disconnect()
+      waitUntil("the stop reported disconnected", timeoutMs = 1_000) { checker.disconnects.get() == 1 }
+      val tookMs = (System.nanoTime() - stopAt) / 1_000_000
+      println("GPX R77 onDisconnect after $tookMs ms with a 3000 ms DELETE")
+
+      assertFalse(client.isStreaming)
+      assertFalse(running(client))
+      waitUntil("the DELETE reached the ingest") { ingest!!.deletes.get() == 1 }
+      assertEquals("/whip/session1", ingest!!.lastDeletePath)
       assertEquals(emptyList<String>(), checker.failures.toList())
     } finally {
       stopLeakedSender(client)

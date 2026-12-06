@@ -639,6 +639,19 @@ class WhipClient(private val connectChecker: ConnectChecker) {
         }
     }
 
+    // GPX R77 — see teardown(). The address is read here, on the stop's thread, before clear() drops
+    // the session url. Not in `scope` or `scopeRetry`, both of which the stop cancels.
+    private fun sendDeleteInBackground() {
+        val delete = runCatching { commandsManager.prepareDelete() }.getOrElse {
+            Log.e(TAG, "disconnect error", it)
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            val error = runCatching { delete() }.exceptionOrNull()
+            if (error != null) Log.e(TAG, "disconnect error", error) else Log.i(TAG, "write delete success")
+        }
+    }
+
     private suspend fun teardown(clear: Boolean, connectScope: CoroutineScope) {
         // GPX R58 — clear the field before anything is torn down. R47's receive loop reads "iceSocket
         // no longer this socket" as "closed on purpose", and closing the DTLS connection below already
@@ -652,15 +665,11 @@ class WhipClient(private val connectChecker: ConnectChecker) {
         // stops answering the server's binding checks. Without this the connect job's read loop kept
         // STUN alive after a stop and the server-side session lingered.
         runCatching { closing?.close() }
-        val error = runCatching {
-            withTimeoutOrNull(100.milliseconds) {
-                commandsManager.writeDelete()
-            }
-            Log.i(TAG, "write delete success")
-        }.exceptionOrNull()
-        if (error != null) {
-            Log.e(TAG, "disconnect error", error)
-        }
+        // GPX R77 — the DELETE is a blocking HTTP call (timeout 5 s) that a coroutine timeout cannot
+        // interrupt, so it ran the stop out to the server's answer and `onDisconnect` waited for it.
+        // It now runs on its own job, after the address is read, and the stop does not wait for it.
+        // A failed or slow DELETE is logged; the ingest drops the session on its own timeout anyway.
+        sendDeleteInBackground()
         if (clear) {
             commandsManager.clear()
             reTries = numRetry
