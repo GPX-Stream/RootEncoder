@@ -188,6 +188,11 @@ abstract class AsyncBaseRecordController : RecordController {
     val channel = muxerChannel ?: return
     val frameInfo = info.toMediaFrameInfo()
     val i = updateFormat(frameInfo)
+    // GPX R78 — sound captured before the file's first frame is dropped. The audio encoder delivers
+    // later than the video one, so a file that opens on video gets older sound after it, and clamping
+    // each of those frames to zero would stack them there and shift the file's sound late. Video is
+    // not dropped: losing a keyframe costs a whole GOP.
+    if (type == MediaFrame.Type.AUDIO && frameInfo.timestamp < startTs) return
     val frame = MediaFrame(buffer.clone(bufferPool.acquire(buffer.limit())), i, type)
     if (channel.trySend(frame).isFailure) bufferPool.release(frame.data)
   }

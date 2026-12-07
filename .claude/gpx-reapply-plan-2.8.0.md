@@ -1712,6 +1712,20 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       reproduced.
       Marker: `git grep -n "GPX R77"`.
 
+- [x] R78 — a recording drops sound stamped before the file's first frame (gpxstream-app #1357; fork edit
+      approved by Andy on 2026-12-07)
+      **Why.** `AsyncBaseRecordController` counts each file from the first frame of either kind and clamped
+      anything earlier to zero. The audio encoder delivers later than the video one, so a file that opened
+      on video got 9 to 14 older Opus frames stacked at its first instant (measured on the app's files),
+      which a player that plays sound end to end hears as that much delay.
+      **What changed.** `sendFrame` drops an audio frame stamped before the file's start. Video keeps the
+      clamp, so no keyframe is lost. The base class is shared by the AAC, FLV, MP4, WebM and MPEG-TS
+      controllers.
+      **Tests.** `AsyncBaseRecordControllerTest`: the two drop cases fail on the old code; the
+      earlier-stamped video case passes on both. `gradlew clean assembleDebug test --continue` on the Mac
+      passed: 571 tests, 0 failures, 0 skipped. Not bench-verified.
+      Marker: `git grep -n "GPX R78"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
