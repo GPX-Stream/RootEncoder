@@ -52,7 +52,8 @@ class UdpStreamSocketJava(
 
     override suspend fun close() {
         if (socket?.isClosed == false) {
-            socket?.disconnect()
+            // GPX R79 — no disconnect() first: on Android it takes the monitor a blocked receive()
+            // holds, so the close would wait for the next packet. close() ends that receive.
             socket?.close()
             socket = null
         }
