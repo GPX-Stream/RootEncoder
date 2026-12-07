@@ -1721,6 +1721,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **What changed.** `sendFrame` drops an audio frame stamped before the file's start. Video keeps the
       clamp, so no keyframe is lost. The base class is shared by the AAC, FLV, MP4, WebM and MPEG-TS
       controllers.
+      **Limit.** In a sound-only recording a video frame that arrives first still sets the file start, so sound
+      stamped before it is dropped. gpxstream-app does not record sound alone.
       **Tests.** `AsyncBaseRecordControllerTest`: the two drop cases fail on the old code; the
       earlier-stamped video case passes on both. `gradlew clean assembleDebug test --continue` on the Mac
       passed: 571 tests, 0 failures, 0 skipped. Not bench-verified.
