@@ -333,3 +333,6 @@ The record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`
 
 **R78 (gpxstream-app #1357): a recording drops sound stamped before the first frame a file receives.** The
 record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R79 (gpxstream-app #1358): a UDP close does not wait for a blocked read.** The record, with its test,
+is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

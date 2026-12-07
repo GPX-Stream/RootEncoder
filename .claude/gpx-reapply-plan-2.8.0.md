@@ -1728,6 +1728,16 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       passed: 571 tests, 0 failures, 0 skipped. Not bench-verified.
       Marker: `git grep -n "GPX R78"`.
 
+- [x] R79 — a UDP close does not wait for a blocked read (gpxstream-app #1358; fork edit approved by Andy
+      on 2026-12-07)
+      **Why.** `UdpStreamSocketJava.close` called `disconnect()` before `close()`. On Android `disconnect()`
+      takes the monitor a blocked `receive()` holds, so an SRT stop could wait for the server's next
+      packet (about 1.1 s on the bench; that this is the cause is read from source, not measured).
+      **What changed.** The `disconnect()` call is removed. `close()` ends the blocked read.
+      **Tests.** `UdpStreamSocketJavaCloseTest` models Android's locking, because a desktop JVM does not
+      share it; it fails on the old code. Not bench-verified.
+      Marker: `git grep -n "GPX R79"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
