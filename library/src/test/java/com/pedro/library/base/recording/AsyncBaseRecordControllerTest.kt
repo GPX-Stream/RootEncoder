@@ -28,6 +28,7 @@ class AsyncBaseRecordControllerTest {
     @Volatile
     private var startingRecord = false
     val writtenWhileStarting = AtomicInteger(0)
+    val times = java.util.concurrent.CopyOnWriteArrayList<Pair<MediaFrame.Type, Long>>()
 
     override fun startRecordImp(fd: FileDescriptor, listener: RecordController.Listener?, tracks: RecordController.RecordTracks) {}
     override fun startRecordImp(path: String, listener: RecordController.Listener?, tracks: RecordController.RecordTracks) {
@@ -44,6 +45,7 @@ class AsyncBaseRecordControllerTest {
       if (startingRecord) writtenWhileStarting.incrementAndGet()
       //keep the array identity and the capacity, the buffer itself is recycled right after
       written.add(frame.data.array() to frame.data.capacity())
+      times.add(frame.type to frame.info.timestamp)
     }
 
     override fun onFrameRecycled() {
@@ -62,10 +64,10 @@ class AsyncBaseRecordControllerTest {
     }
   }
 
-  private fun bufferInfoOf(size: Int) = MediaCodec.BufferInfo().apply {
+  private fun bufferInfoOf(size: Int, timeUs: Long = 0) = MediaCodec.BufferInfo().apply {
     offset = 0
     this.size = size
-    presentationTimeUs = 0
+    presentationTimeUs = timeUs
     flags = MediaCodec.BUFFER_FLAG_KEY_FRAME
   }
 
@@ -144,5 +146,78 @@ class AsyncBaseRecordControllerTest {
 
     val (array, capacity) = controller.written[0]
     assertArrayEquals(frame, array.copyOfRange(0, capacity))
+  }
+
+  private val sample = byteArrayOf(0, 0, 0, 1, 101, 9, 8, 7)
+  private val fileStart = 5_000_000L
+
+  private fun AsyncBaseRecordController.video(timeUs: Long) =
+    recordVideo(ByteBuffer.wrap(sample), bufferInfoOf(sample.size, timeUs))
+
+  private fun AsyncBaseRecordController.audio(timeUs: Long) =
+    recordAudio(ByteBuffer.wrap(sample), bufferInfoOf(sample.size, timeUs))
+
+  //GPX R78
+  @Test
+  fun `GIVEN video opens the file WHEN sound stamped earlier arrives THEN it is dropped, not stacked at zero`() {
+    val controller = FakeRecordController()
+    controller.latch = CountDownLatch(3)
+    controller.start()
+
+    controller.video(fileStart)
+    //the audio pipeline runs behind the video one
+    controller.audio(fileStart - 200_000)
+    controller.audio(fileStart - 1)
+    controller.audio(fileStart)
+    controller.audio(fileStart + 20_000)
+    controller.awaitFrames(1)
+    controller.stopRecord()
+
+    assertEquals(
+      listOf(MediaFrame.Type.VIDEO to 0L, MediaFrame.Type.AUDIO to 0L, MediaFrame.Type.AUDIO to 20_000L),
+      controller.times.toList()
+    )
+  }
+
+  //GPX R78 — only sound is dropped: a file must not lose its keyframe
+  @Test
+  fun `GIVEN sound opens the file WHEN video stamped earlier arrives THEN it is kept at zero`() {
+    val controller = FakeRecordController()
+    controller.latch = CountDownLatch(2)
+    controller.start()
+
+    controller.audio(fileStart)
+    controller.video(fileStart - 1_000)
+    controller.awaitFrames(1)
+    controller.stopRecord()
+
+    assertEquals(
+      listOf(MediaFrame.Type.AUDIO to 0L, MediaFrame.Type.VIDEO to 0L),
+      controller.times.toList()
+    )
+  }
+
+  //GPX R78 — each file has its own start, so a rollover drops against the new file's
+  @Test
+  fun `GIVEN a second file WHEN sound from before it arrives THEN it is dropped`() {
+    val controller = FakeRecordController()
+    controller.start()
+    controller.video(fileStart)
+    controller.awaitFrames(1)
+    controller.stopRecord()
+    controller.times.clear()
+
+    controller.latch = CountDownLatch(2)
+    controller.start()
+    controller.video(fileStart + 1_000_000)
+    controller.audio(fileStart + 800_000)
+    controller.audio(fileStart + 1_010_000)
+    controller.awaitFrames(1)
+    controller.stopRecord()
+
+    assertEquals(
+      listOf(MediaFrame.Type.VIDEO to 0L, MediaFrame.Type.AUDIO to 10_000L),
+      controller.times.toList()
+    )
   }
 }

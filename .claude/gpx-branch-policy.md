@@ -330,3 +330,6 @@ The record, with its limits and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`
 **R75 (gpxstream-app #1171): the held-time figure in the first-keyframe log line.** The record, with the test for a frame that arrives after the clear, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 
 **R76 (gpxstream-app #1167): a microphone record is released when its stop throws.** The record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R78 (gpxstream-app #1357): a recording drops sound stamped before the first frame a file receives.** The
+record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
