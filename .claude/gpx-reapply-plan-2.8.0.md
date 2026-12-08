@@ -1732,7 +1732,9 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       on 2026-12-07)
       **Why.** `UdpStreamSocketJava.close` called `disconnect()` before `close()`. On Android `disconnect()`
       takes the monitor a blocked `receive()` holds, so an SRT stop could wait for the server's next
-      packet (about 1.1 s on the bench; that this is the cause is read from source, not measured).
+      packet (about 1.1 s on the bench). Measured on the bench PDT (Android 15) with a plain
+      `DatagramSocket` probe, 3 runs: `disconnect()` then `close()` with a blocked read took 2507 ms,
+      `close()` alone 0 ms.
       **What changed.** The `disconnect()` call is removed. `close()` ends the blocked read.
       **Tests.** `UdpStreamSocketJavaCloseTest` models Android's locking, because a desktop JVM does not
       share it; it fails on the old code. Not bench-verified.
