@@ -60,5 +60,6 @@ class UdpStreamSocketJavaCloseTest {
         android.released.countDown()
         reader.join(5_000)
         assertTrue("close waited for the blocked read", returned)
+      assertTrue("the socket was not closed", android.isClosed)
     }
 }
