@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<script type="text/markdown" id="recap">
+# R80: encoder restart limit counts from the first fault (2026-12-10 01:11 AST)
+
+Outcome: fork PR https://github.com/GPX-Stream/RootEncoder/pull/36 (branch fix/1026-canreset-window, base gpx-alpha1). Opus senior-dev review: POSITIVE on f41e2fa41; one test comment reworded afterwards. Refs GPX-Stream/gpxstream-app#1026.
+
+## What and why
+canReset measured its 30 s from the previous fault, so faults 29 s apart added up and the fourth stopped the encoder. Andy ruled on 2026-12-10: 3 faults within 30 s of the first, then a fresh window. Full record: .claude/gpx-reapply-plan-2.8.0.md, R80.
+
+## Checked
+- The two tests that target the change failed on the old code.
+- gradlew clean assembleDebug test --continue on the Mac: 582 debug unit tests, 0 failures. The reviewer reran and got the same.
+- Not run on a device.
+
+## Open
+- The app pin move waits for Andy's yes. No tag cut. It has an unticked box on gpxstream-app#1026 ("Fork work: canReset ... new pin asked when ready").
+- The app runbook (docs/runbooks/rootencoder-fork.md) needs a numbered entry for R80 with the pin move.
+- Merge with a merge commit or fast-forward, never squash.
+- The issue's ruling says shortlist item 5 (C215) should follow the same rule. Not part of this task.
+- Added after review: a test for the resetAttempts == 0 check. It fails without the check; the :library tests pass with it.
+
+## AI notes (scratch)
+New window tests go in library StreamBaseEncoderRecoveryTest, which has the SystemClock seam; :encoder tests have only JUnit.
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>R80 restart window — 2026-12-10 01:11</title>
+<style>
+  :root{--red:#EF3340;--red-d:#B3242B;--paper:#FAF8F5;--card:#fff;--border:#DDD7CF;--fg:#181512;--fg2:#3D3833;--fg3:#6B645C;
+    --display:"Barlow Condensed","Oswald",system-ui,sans-serif;--mono:"Roboto Mono",ui-monospace,Menlo,monospace;}
+  body{margin:0;background:var(--paper);color:var(--fg2);font:15px/1.6 var(--mono);}
+  .wrap{max-width:880px;margin:0 auto;padding:26px 28px 60px;}
+  .top{display:flex;justify-content:space-between;border-bottom:2px solid var(--red);padding-bottom:14px;}
+  .flag{background:var(--red);color:#fff;font:800 17px var(--display);padding:3px 7px;border-radius:2px;}
+  .eyebrow{color:var(--red-d);font-size:11px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;}
+  h1,h2{font-family:var(--display);text-transform:uppercase;color:var(--fg);line-height:1.1;}
+  h1{font-size:42px;margin:0 0 12px;}h2{font-size:24px;display:inline;}
+  details{padding-top:28px;}summary{cursor:pointer;}
+  li{margin-bottom:8px;font-size:13.5px;}
+  pre{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:14px;white-space:pre-wrap;font-size:11.5px;}
+</style>
+</head>
+<body>
+<div class="topbar"><span class="logo"><span class="flag">GPX</span><span class="word">Stream</span></span><span class="doc-meta"><span class="tag">Session Recap · Internal</span><br />RootEncoder · 2026-12-10</span></div>
+<div class="topdivide"><hr /></div>
+<div class="wrap">
+<div class="hero"><p class="eyebrow">Session Recap · 2026-12-10 01:11 AST</p><h1>Encoder restart limit</h1>
+<p class="standfirst">An encoder that fails now and then keeps being restarted. PR 36 is reviewed; the app does not have it until the pin moves.</p></div>
+<details open><summary><span class="htext"><span class="sec-eyebrow">Status</span><h2>Done and open</h2></span><span class="chev">&rsaquo;</span></summary>
+<div class="secbody"><ul class="clean">
+<li><strong>Done:</strong> three failures within 30 s of the first stop the encoder; a later failure starts a new count.</li>
+<li><strong>Checked:</strong> 582 unit tests pass. Not run on a device.</li>
+<li><strong>Open:</strong> merge of <a href="https://github.com/GPX-Stream/RootEncoder/pull/36">PR 36</a> (no squash).</li>
+<li><strong>Open:</strong> the app pin move waits for Andy's yes, with the runbook entry.</li>
+</ul></div></details>
+<details class="raw"><summary><span class="htext"><span class="sec-eyebrow">For the record</span><h2>Full Record + AI Notes</h2></span><span class="chev">&rsaquo;</span></summary><div class="secbody"><pre id="fullmd"></pre></div></details>
+</div>
+<footer><span>GPX Stream · Session Recap · 2026-12-10 01:11 AST</span><span>Internal — RootEncoder</span></footer>
+<script>document.getElementById('fullmd').textContent=document.getElementById('recap').textContent.trim();</script>
+</body>
+</html>

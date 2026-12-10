@@ -336,3 +336,6 @@ record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-ver
 
 **R79 (gpxstream-app #1358): a UDP close does not wait for a blocked read.** The record, with its test,
 is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R80 (gpxstream-app #1026): the encoder restart limit counts from the first fault of its window.** The
+record, with its limit and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

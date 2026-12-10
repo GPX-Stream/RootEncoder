@@ -1740,6 +1740,24 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       share it; it fails on the old code. Not bench-verified.
       Marker: `git grep -n "GPX R79"`.
 
+- [x] R80 — the encoder restart limit counts from the first fault of its window (gpxstream-app #1026;
+      ruled by Andy on 2026-12-10)
+      **Why.** `canReset` measured the 30 s from the previous fault, so faults 29 s apart added up, and
+      the fourth stopped the encoder although each earlier one had recovered. Found by the app's
+      pre-beta audit by reading the code; not seen on a device.
+      **What changed.** A window opens at a fault and lasts `RESET_ATTEMPTS_WINDOW_MS`. It holds
+      `MAX_RESET_ATTEMPTS` restarts. A fault past its end opens a new window with a count of one. Both
+      numbers are unchanged. It applies with a recovery owner (R69) and without one.
+      **Limit.** An encoder that faults at a steady spacing of more than 10 s is restarted for as long
+      as it keeps faulting.
+      **Tests.** `StreamBaseEncoderRecoveryTest`: "faults 29 seconds apart keep being restarted" and "a
+      fault after the window opens a new one with a count of one" fail on the old code. "the fourth fault
+      within 30 seconds of the first is a give-up" passes on both. "the first fault opens the window even
+      when the clock reads under 30 seconds" fails without the `resetAttempts == 0` check. `gradlew clean assembleDebug test
+      --continue` on the Mac passed before that last test was added: 582 debug unit tests, 0 failures, 0 skipped. The `:library`
+      tests passed with it. Not bench-verified.
+      Marker: `git grep -n "GPX R80"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
