@@ -1,7 +1,9 @@
 package com.pedro.whip
 
 import com.pedro.common.ConnectChecker
+import com.pedro.common.StreamingStatsMonitor
 import com.pedro.common.base.BaseSender
+import com.pedro.common.base.ConnectGate
 import com.pedro.common.socket.base.UdpPacket
 import com.pedro.common.socket.base.UdpStreamSocket
 import com.pedro.whip.dtls.CryptoUtils
@@ -15,6 +17,7 @@ import com.pedro.whip.webrtc.stun.StunCommand
 import com.pedro.whip.webrtc.stun.StunHeader
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -30,6 +33,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -54,9 +60,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * connect job inside `onConnectionSuccess` and `disconnect()` inside `onDisconnect` puts the stop
  * exactly in the window, with no timing.
  *
- * GPX R65 — the stop now cancels the connect job when it begins (before the sender-stop guard), so
- * the connect job can no longer be driven past the guard to the sender start; the first test checks
- * that the cancelled job starts no sender. The R65 tests below cover a connect during a stop, the
+ * GPX R65 — the stop cancels the connect job when it begins (before the sender-stop guard), so a
+ * job held in a callback starts no sender; the first test checks that. A job already inside the
+ * sender's `start()` is the second case, held there by its stats reset, and the stop's last sender
+ * stop ends it. The R65 tests below cover a connect during a stop, the
  * stop's capped wait and the retry path (fork plan, R65).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -292,6 +299,14 @@ class WhipConnectStopRaceTest {
     }
   }
 
+  // GPX patch — the end of a stop is an event, not a length of time: the gate stops reporting
+  // "stopping" in the same locked step that starts a deferred connect.
+  private fun stopping(client: WhipClient): Boolean = (field(client, "gate") as ConnectGate).stopping()
+
+  /** Connect jobs still alive in the client's current scope. A connect that was started is one. */
+  private fun liveConnectJobs(client: WhipClient): Int =
+    (field(client, "scope") as CoroutineScope).coroutineContext[Job]!!.children.count { !it.isCompleted }
+
   private fun await(what: String, latch: CountDownLatch) =
     assertTrue("timed out waiting for: $what", latch.await(20, TimeUnit.SECONDS))
 
@@ -375,6 +390,51 @@ class WhipConnectStopRaceTest {
     }
   }
 
+  /**
+   * GPX R62 — the stop's last sender stop. A connect job that is already past its cancellation checks,
+   * inside the sender's `start()`, marks the sender running after the stop's first sender stop has
+   * run. The start is held at the stats reset, the last thing it does before that.
+   */
+  @Test
+  fun `a stop that lands inside sender start leaves no sender running`() {
+    val checker = GatedChecker().apply {
+      gateDisconnect = true
+      releaseSuccess.countDown()
+    }
+    val client = client(checker)
+    val startEntered = CountDownLatch(1)
+    val releaseStart = CountDownLatch(1)
+    val monitor = mock<StreamingStatsMonitor>()
+    doAnswer {
+      startEntered.countDown()
+      releaseStart.await(20, TimeUnit.SECONDS)
+      null
+    }.whenever(monitor).reset()
+    BaseSender::class.java.getDeclaredField("streamingStatsMonitor").apply { isAccessible = true }
+      .set(senderOf(client), monitor)
+    try {
+      client.connect(ingest!!.url)
+      await("sender start entered", startEntered)
+
+      val scopeAtStop = field(client, "scope")
+      client.disconnect()
+      // the stop's first sender stop has run by the time it reports onDisconnect
+      await("onDisconnect entered", checker.disconnectEntered)
+      assertFalse("the sender has not marked itself running yet", running(client))
+      releaseStart.countDown()
+      waitUntil("the held start marked the sender running") { running(client) }
+
+      checker.releaseDisconnect.countDown()
+      waitUntil("stop finished") { field(client, "scope") !== scopeAtStop }
+      assertFalse("sender left running after the stop finished", running(client))
+      assertFalse(client.isStreaming)
+    } finally {
+      releaseStart.countDown()
+      checker.releaseDisconnect.countDown()
+      stopLeakedSender(client)
+    }
+  }
+
   private fun assertStreaming(client: WhipClient, checker: GatedChecker) {
     waitUntil("sender running") { running(client) }
     assertTrue("isStreaming", client.isStreaming)
@@ -446,7 +506,7 @@ class WhipConnectStopRaceTest {
 
       waitUntil("the deferred connect started") { checker.startedUrls.size == 2 }
       assertStreaming(client, checker)
-      Thread.sleep(300)
+      assertEquals("one connect job", 1, liveConnectJobs(client))
       assertEquals(listOf(ingest!!.url, ingest!!.url + "/latest"), checker.startedUrls.toList())
     } finally {
       stopLeakedSender(client)
@@ -471,8 +531,8 @@ class WhipConnectStopRaceTest {
       client.disconnect() // the stop wins: this drops the deferred connect
       checker.releaseDisconnect.countDown()
 
-      waitUntil("both stops finished") { checker.disconnects.get() == 2 }
-      Thread.sleep(500)
+      waitUntil("both stops finished") { checker.disconnects.get() == 2 && !stopping(client) }
+      assertEquals("no connect job", 0, liveConnectJobs(client))
       assertEquals("the deferred connect was dropped", listOf(ingest!!.url), checker.startedUrls.toList())
       assertFalse(client.isStreaming)
       assertFalse(running(client))
@@ -537,16 +597,19 @@ class WhipConnectStopRaceTest {
       client.connect(ingest!!.url)
       await("onConnectionSuccess entered", checker.successEntered) // held, and stays held
 
+      val stale = connectJob(client)!!
       val started = System.currentTimeMillis()
       client.disconnect()
       client.connect(ingest!!.url + "/next")
       waitUntil("the connect after the stop started", 20_000) { checker.startedUrls.size == 2 }
-      assertTrue("the stop was not held for the stuck job", System.currentTimeMillis() - started < 10_000)
+      // GPX patch — the stop gives a stuck job 1 s; the rest is headroom for a loaded machine
+      val tookMs = System.currentTimeMillis() - started
+      assertTrue("the stop was held for the stuck job: $tookMs ms", tookMs < 2_500)
       assertStreaming(client, checker)
 
       // the stuck job wakes up: cancelled and stale, it must not touch the live connection
       checker.releaseSuccess.countDown()
-      Thread.sleep(500)
+      waitUntil("the stale job ended") { stale.isCompleted }
       assertStreaming(client, checker)
       assertEquals(1, checker.disconnects.get())
     } finally {
@@ -574,8 +637,7 @@ class WhipConnectStopRaceTest {
       assertEquals("the second teardown waits for the first", 1, checker.disconnects.get())
 
       checker.releaseDisconnect.countDown()
-      waitUntil("both teardowns finished") { checker.disconnects.get() == 2 }
-      Thread.sleep(200)
+      waitUntil("both teardowns finished") { checker.disconnects.get() == 2 && !stopping(client) }
       assertFalse(client.isStreaming)
       assertFalse(running(client))
       assertEquals(emptyList<String>(), checker.failures.toList())
@@ -612,10 +674,12 @@ class WhipConnectStopRaceTest {
       waitUntil("running") { running(client) }
 
       client.reConnect(1_500)
+      val retry = field(client, "jobRetry") as Job
       waitUntil("the retry's teardown stopped the sender") { !running(client) }
       client.disconnect()
-      waitUntil("the stop finished") { checker.disconnects.get() == 1 }
-      Thread.sleep(2_000)
+      waitUntil("the stop finished") { checker.disconnects.get() == 1 && !stopping(client) }
+      waitUntil("the retry job ended") { retry.isCompleted }
+      assertEquals("the retry connect never ran", 0, liveConnectJobs(client))
 
       assertEquals("the retry connect never ran", 1, checker.startedUrls.size)
       assertFalse(client.isStreaming)
@@ -671,12 +735,13 @@ class WhipConnectStopRaceTest {
       client.disconnect()
       await("onDisconnect entered", checker.disconnectEntered)
       client.reConnect(50)
-      // still inside the gated stop: a retry that was allowed to run would have connected by now
-      Thread.sleep(500)
+      // GPX patch — reConnect decides before it returns: a refused retry leaves no job, and a job it
+      // did start is waited for, still inside the gated stop
+      (field(client, "jobRetry") as Job?)?.let { retry -> waitUntil("the retry job ended") { retry.isCompleted } }
       assertEquals("the retry did not connect during the stop", 1, checker.startedUrls.size)
       checker.releaseDisconnect.countDown()
-      waitUntil("stop finished") { !client.isStreaming && field(client, "job") == null }
-      Thread.sleep(800)
+      waitUntil("stop finished") { !stopping(client) }
+      assertEquals("no connect job", 0, liveConnectJobs(client))
 
       assertEquals(1, checker.startedUrls.size)
       assertFalse(client.isStreaming)
@@ -706,8 +771,8 @@ class WhipConnectStopRaceTest {
       await("onDisconnect entered", checker.disconnectEntered)
       client.connect(ingest!!.url + "/retry", true)
       checker.releaseDisconnect.countDown()
-      waitUntil("stop finished") { !client.isStreaming && field(client, "job") == null }
-      Thread.sleep(800)
+      waitUntil("stop finished") { !stopping(client) }
+      assertEquals("no connect job", 0, liveConnectJobs(client))
 
       assertEquals("the retry connect was dropped", listOf(ingest!!.url), checker.startedUrls.toList())
       assertFalse(client.isStreaming)
@@ -748,8 +813,7 @@ class WhipConnectStopRaceTest {
       waitUntil("connect error reported") { checker.failures.isNotEmpty() }
 
       client.disconnect()
-      waitUntil("stop finished") { checker.disconnects.get() == 1 }
-      Thread.sleep(300)
+      waitUntil("stop finished") { checker.disconnects.get() == 1 && !stopping(client) }
 
       assertEquals(1, checker.failures.size)
       assertTrue(checker.failures[0], checker.failures[0].startsWith("Error configure stream, offer failed"))

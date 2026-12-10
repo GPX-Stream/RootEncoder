@@ -391,6 +391,36 @@ class StreamBaseEncoderRecoveryTest {
     assertEquals(EncoderRecoveryOutcome.GAVE_UP, reports.last().outcome)
   }
 
+  // GPX patch — the 30 s window the tries are counted in, on both sides of its edge.
+  @Test
+  fun `faults more than 30 seconds apart are each restarted, with no limit`() {
+    newStream()
+    repeat(8) {
+      video.value.fault()
+      held.run()
+      nowMs += 30_001
+    }
+
+    assertEquals(8, video.value.resets)
+    assertTrue(video.value.encoder.isRunning)
+    assertFalse(reports.any { it.outcome == EncoderRecoveryOutcome.GAVE_UP })
+  }
+
+  @Test
+  fun `a fault exactly 30 seconds after three others still counts against them`() {
+    newStream()
+    repeat(3) {
+      video.value.fault()
+      held.run()
+    }
+    nowMs += 30_000
+    video.value.fault()
+    held.run()
+
+    assertEquals(3, video.value.resets)
+    assertEquals(EncoderRecoveryOutcome.GAVE_UP, reports.last().outcome)
+  }
+
   @Test
   fun `a restart the error callback declines is a give-up`() {
     newStream()

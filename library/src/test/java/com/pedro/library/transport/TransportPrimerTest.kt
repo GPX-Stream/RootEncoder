@@ -9,13 +9,13 @@ import com.pedro.library.util.streamclient.StreamBaseClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
+import org.mockito.Mockito
 import java.nio.ByteBuffer
 
 /**
  * GPX R33 — covers TransportPrimer's replay order and buffer-independence invariants (see its KDoc), plus
- * the post-disconnect routing contract SwitchableStream relies on — all on a fake StreamTransport
+ * SwitchableStream's routing of encoder output after a swap — all on fake StreamTransports,
  * so no Android runtime is needed.
  */
 class TransportPrimerTest {
@@ -54,7 +54,6 @@ class TransportPrimerTest {
 
   private class FakeTransport : StreamTransport {
     val calls = mutableListOf<String>()
-    var discarded = false
     var lastVideoInfo: Triple<ByteBuffer, ByteBuffer?, ByteBuffer?>? = null
     var lastAudioInfo: Pair<Int, Boolean>? = null
     var lastCodec: VideoCodec? = null
@@ -86,16 +85,13 @@ class TransportPrimerTest {
 
     override fun disconnect() {
       calls += "disconnect"
-      discarded = true
     }
 
     override fun sendVideo(videoBuffer: ByteBuffer, info: MediaCodec.BufferInfo) {
-      check(!discarded) { "sendVideo on a discarded transport" }
       calls += "sendVideo"
     }
 
     override fun sendAudio(audioBuffer: ByteBuffer, info: MediaCodec.BufferInfo) {
-      check(!discarded) { "sendAudio on a discarded transport" }
       calls += "sendAudio"
     }
   }
@@ -119,17 +115,25 @@ class TransportPrimerTest {
     val transport1 = FakeTransport()
     val transport2 = FakeTransport()
     val sps = ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4, 5))
-    val cache = VideoInfoCache(sps, null, null)
+    val pps = ByteBuffer.wrap(byteArrayOf(6, 7, 8, 9))
+    val vps = ByteBuffer.wrap(byteArrayOf(10, 11, 12))
+    val cache = VideoInfoCache(sps, pps, vps)
 
     TransportPrimer.prime(transport1, null, cache, null)
-    // Simulate the first transport draining the buffer it was handed, as a real client would.
-    transport1.lastVideoInfo!!.first.get(ByteArray(3))
+    // Simulate the first transport draining the buffers it was handed, as a real client would.
+    val (sps1, pps1, vps1) = transport1.lastVideoInfo!!
+    listOf(sps1, pps1!!, vps1!!).forEach { it.get(ByteArray(it.remaining())) }
 
     TransportPrimer.prime(transport2, null, cache, null)
 
-    val handedToSecond = transport2.lastVideoInfo!!.first
-    assertEquals(5, handedToSecond.remaining())
-    assertNotSame(transport1.lastVideoInfo!!.first, handedToSecond)
+    // GPX patch — a client consumes all three parameter sets, so each needs its own duplicate.
+    val (sps2, pps2, vps2) = transport2.lastVideoInfo!!
+    assertEquals("SPS", 5, sps2.remaining())
+    assertEquals("PPS", 4, pps2!!.remaining())
+    assertEquals("VPS", 3, vps2!!.remaining())
+    assertNotSame(sps1, sps2)
+    assertNotSame(pps1, pps2)
+    assertNotSame(vps1, vps2)
   }
 
   @Test
@@ -141,18 +145,38 @@ class TransportPrimerTest {
     assertTrue(transport.calls.isEmpty())
   }
 
+  // GPX patch — a real SwitchableStream does the routing. It is built without its constructor, as in
+  // StreamBaseEncoderRecoveryTest, because StreamBase's constructor needs an Android runtime.
+  private fun switchableStreamOn(transport: StreamTransport): SwitchableStream {
+    val stream = Mockito.mock(SwitchableStream::class.java, Mockito.CALLS_REAL_METHODS)
+    fun field(name: String) = SwitchableStream::class.java.getDeclaredField(name).apply { isAccessible = true }
+    field("transport").set(stream, transport)
+    // switchTransport hands the listener to the factory; its declared type is an anonymous class.
+    field("listener").let { it.set(stream, Mockito.mock(it.type)) }
+    return stream
+  }
+
+  private fun SwitchableStream.encoderOutput(method: String) {
+    SwitchableStream::class.java
+      .getDeclaredMethod(method, ByteBuffer::class.java, MediaCodec.BufferInfo::class.java)
+      .apply { isAccessible = true }
+      .invoke(this, ByteBuffer.allocate(1), MediaCodec.BufferInfo())
+  }
+
   @Test
   fun `a discarded transport receives no sends after a swap`() {
-    val discarded = FakeTransport()
-    discarded.disconnect()
+    val first = FakeTransport()
+    val second = FakeTransport()
+    val stream = switchableStreamOn(first)
+    stream.encoderOutput("getVideoDataImp")
+    stream.encoderOutput("getAudioDataImp")
+    assertEquals(listOf("sendVideo", "sendAudio"), first.calls)
 
-    try {
-      discarded.sendVideo(ByteBuffer.allocate(1), MediaCodec.BufferInfo())
-      fail("expected IllegalStateException")
-    } catch (e: IllegalStateException) {
-      // Expected — asserts the fake's own post-disconnect contract, standing in for
-      // SwitchableStream's routing: a transport discarded by switchTransport() never sees
-      // getVideoDataImp/getAudioDataImp again once the volatile `transport` field moves on.
-    }
+    stream.switchTransport { second }
+    stream.encoderOutput("getVideoDataImp")
+    stream.encoderOutput("getAudioDataImp")
+
+    assertEquals("the discarded transport", listOf("sendVideo", "sendAudio"), first.calls)
+    assertEquals("the new transport", listOf("sendVideo", "sendAudio"), second.calls)
   }
 }

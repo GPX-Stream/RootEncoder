@@ -1,5 +1,6 @@
 package com.pedro.library.util
 
+import android.media.MediaFormat
 import com.pedro.common.AudioCodec
 import com.pedro.common.VideoCodec
 import com.pedro.common.frame.MediaFrame
@@ -10,6 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import java.io.File
 import java.nio.ByteBuffer
 
@@ -160,6 +163,43 @@ class Mpeg2TsMuxerRecordControllerTest {
     assertEquals(1, types.count { it == 5 })
     assertTrue(types.first() == 7)
   }
+
+  // GPX patch — the encoder's output format can move the file to RECORDING before any keyframe, so
+  // the status check no longer holds delta frames and sound back; the wait for the keyframe does.
+  @Test
+  fun `GIVEN the format has started the recording WHEN delta and audio frames precede the keyframe THEN neither is written`() {
+    val file = folder.newFile("out.ts")
+    val controller = Mpeg2TsMuxerRecordController()
+    controller.startRecord(file.absolutePath, null, RecordController.RecordTracks.ALL)
+    val format = mock<MediaFormat>()
+    whenever(format.getByteBuffer("csd-0")).thenReturn(ByteBuffer.wrap(sps))
+    whenever(format.getByteBuffer("csd-1")).thenReturn(ByteBuffer.wrap(pps))
+    controller.setVideoFormat(format)
+    assertEquals(RecordController.Status.RECORDING, controller.getStatus())
+    val atStart = file.length()
+
+    runBlocking {
+      controller.onWriteFrame(frame(pSlice, key = false, timestampUs = 0))
+      assertEquals("a delta frame before the keyframe reached the file", atStart, file.length())
+      controller.onWriteFrame(audioFrame(timestampUs = 10_000))
+      assertEquals("sound before the keyframe reached the file", atStart, file.length())
+
+      controller.onWriteFrame(frame(sps + pps + idrSlice, key = true, timestampUs = 33_000))
+      val afterKeyframe = file.length()
+      assertTrue("the keyframe was written", afterKeyframe > atStart)
+      controller.onWriteFrame(audioFrame(timestampUs = 43_000))
+      assertTrue("sound after the keyframe is written", file.length() > afterKeyframe)
+    }
+    controller.stopRecord()
+
+    assertEquals(5, videoNalTypes(file).first { it == 1 || it == 5 })
+  }
+
+  private fun audioFrame(timestampUs: Long) = MediaFrame(
+    ByteBuffer.wrap(ByteArray(64) { 1 }),
+    MediaFrame.Info(0, 64, timestampUs, false),
+    MediaFrame.Type.AUDIO
+  )
 
   // H.265 parameter sets and one slice, in the shape a MediaCodec keyframe buffer has
   private val vps = startCode + byteArrayOf(0x40, 0x01, 0x0C, 0x01, 0xFF.toByte())
