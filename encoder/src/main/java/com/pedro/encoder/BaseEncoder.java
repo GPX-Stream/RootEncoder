@@ -69,7 +69,8 @@ public abstract class BaseEncoder implements EncoderCallback {
   private MediaCodec.Callback callback;
   private volatile long oldTimeStamp = 0L;
   protected boolean shouldReset = true;
-  private long lastResetTimeMs = 0;
+  // GPX R80 — when the first fault of the current window happened. Read while resetAttempts > 0.
+  private long resetWindowStartMs = 0;
   private int resetAttempts = 0;
   // GPX R69 — see setRecoveryOwner. runCount counts stops. pendingFault is the fault whose recovery
   // has not ended, guarded by faultLock.
@@ -138,7 +139,7 @@ public abstract class BaseEncoder implements EncoderCallback {
     // Otherwise each start rebases to the supplied timestamp.
     if (!forceContinuousTs || presentTimeUs == 0) presentTimeUs = startTs;
     shouldReset = true;
-    lastResetTimeMs = 0;
+    // GPX R80 — a count of zero makes the next fault open a window.
     resetAttempts = 0;
     start(true);
     initCodec();
@@ -310,8 +311,12 @@ public abstract class BaseEncoder implements EncoderCallback {
 
   private boolean canReset() {
     long now = TimeUtils.getCurrentTimeMillis();
-    if (now - lastResetTimeMs > RESET_ATTEMPTS_WINDOW_MS) resetAttempts = 0;
-    lastResetTimeMs = now;
+    // GPX R80 — the window starts at its first fault and later faults do not move it. A fault past
+    // its end opens a new window with a count of one.
+    if (resetAttempts == 0 || now - resetWindowStartMs > RESET_ATTEMPTS_WINDOW_MS) {
+      resetWindowStartMs = now;
+      resetAttempts = 0;
+    }
     resetAttempts++;
     return resetAttempts <= MAX_RESET_ATTEMPTS;
   }

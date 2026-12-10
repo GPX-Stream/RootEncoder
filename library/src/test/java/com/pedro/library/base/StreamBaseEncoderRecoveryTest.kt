@@ -421,6 +421,55 @@ class StreamBaseEncoderRecoveryTest {
     assertEquals(EncoderRecoveryOutcome.GAVE_UP, reports.last().outcome)
   }
 
+  // GPX R80 — the window starts at its first fault, so a later fault does not stretch it.
+  @Test
+  fun `faults 29 seconds apart keep being restarted`() {
+    newStream()
+    repeat(8) {
+      video.value.fault()
+      held.run()
+      nowMs += 29_000
+    }
+
+    assertEquals(8, video.value.resets)
+    assertTrue(video.value.encoder.isRunning)
+    assertFalse(reports.any { it.outcome == EncoderRecoveryOutcome.GAVE_UP })
+  }
+
+  @Test
+  fun `the fourth fault within 30 seconds of the first is a give-up`() {
+    newStream()
+    val start = nowMs
+    listOf(0L, 10_000L, 20_000L, 30_000L).forEach {
+      nowMs = start + it
+      video.value.fault()
+      held.run()
+    }
+
+    assertEquals(3, video.value.resets)
+    assertEquals(EncoderRecoveryOutcome.GAVE_UP, reports.last().outcome)
+  }
+
+  @Test
+  fun `a fault after the window opens a new one with a count of one`() {
+    newStream()
+    val start = nowMs
+    fun faultAt(offsetMs: Long) {
+      nowMs = start + offsetMs
+      video.value.fault()
+      held.run()
+    }
+    listOf(0L, 15_000L, 29_000L).forEach(::faultAt)
+
+    // Opens the second window, which then holds two more restarts and no third.
+    listOf(31_000L, 40_000L, 50_000L).forEach(::faultAt)
+    assertEquals(6, video.value.resets)
+
+    faultAt(61_000L)
+    assertEquals(6, video.value.resets)
+    assertEquals(EncoderRecoveryOutcome.GAVE_UP, reports.last().outcome)
+  }
+
   @Test
   fun `a restart the error callback declines is a give-up`() {
     newStream()
