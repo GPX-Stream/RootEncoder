@@ -471,7 +471,7 @@ class SrtConnectStopRaceTest {
       waitUntil("the connect after the stop started", 20_000) { checker.startedUrls.size == 2 }
       // GPX patch — the stop gives a stuck job 1 s; the rest is headroom for a loaded machine
       val tookMs = System.currentTimeMillis() - started
-      assertTrue("the stop was held for the stuck job: $tookMs ms", tookMs < 4_000)
+      assertTrue("the stop was held for the stuck job: $tookMs ms", tookMs < 2_500)
       assertStreaming(client, checker)
 
       checker.releaseSuccess.countDown()
@@ -545,6 +545,7 @@ class SrtConnectStopRaceTest {
       client.disconnect()
       waitUntil("the stop finished") { checker.disconnects.get() == 1 && !stopping(client) }
       waitUntil("the retry job ended") { retry.isCompleted }
+      assertEquals("the retry connect never ran", 0, liveConnectJobs(client))
 
       assertEquals("the retry connect never ran", 1, checker.startedUrls.size)
       assertFalse(client.isStreaming)
