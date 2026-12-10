@@ -1752,8 +1752,10 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       as it keeps faulting.
       **Tests.** `StreamBaseEncoderRecoveryTest`: "faults 29 seconds apart keep being restarted" and "a
       fault after the window opens a new one with a count of one" fail on the old code. "the fourth fault
-      within 30 seconds of the first is a give-up" passes on both. `gradlew clean assembleDebug test
-      --continue` on the Mac passed: 582 debug unit tests, 0 failures, 0 skipped. Not bench-verified.
+      within 30 seconds of the first is a give-up" passes on both. "the first fault opens the window even
+      when the clock reads under 30 seconds" fails without the `resetAttempts == 0` check. `gradlew clean assembleDebug test
+      --continue` on the Mac passed before that last test was added: 582 debug unit tests, 0 failures, 0 skipped. The `:library`
+      tests passed with it. Not bench-verified.
       Marker: `git grep -n "GPX R80"`.
 
 ## Correction to R14's scope

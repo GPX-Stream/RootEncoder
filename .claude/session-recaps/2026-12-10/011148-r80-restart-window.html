@@ -20,7 +20,7 @@ canReset measured its 30 s from the previous fault, so faults 29 s apart added u
 - The app runbook (docs/runbooks/rootencoder-fork.md) needs a numbered entry for R80 with the pin move.
 - Merge with a merge commit or fast-forward, never squash.
 - The issue's ruling says shortlist item 5 (C215) should follow the same rule. Not part of this task.
-- Reviewer nit left: no test covers the resetAttempts == 0 branch (a new stream after an earlier window).
+- Added after review: a test for the resetAttempts == 0 check. It fails without the check; the :library tests pass with it.
 
 ## AI notes (scratch)
 New window tests go in library StreamBaseEncoderRecoveryTest, which has the SystemClock seam; :encoder tests have only JUnit.

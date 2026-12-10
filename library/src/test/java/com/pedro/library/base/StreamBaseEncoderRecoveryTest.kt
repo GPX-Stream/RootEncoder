@@ -471,6 +471,20 @@ class StreamBaseEncoderRecoveryTest {
     assertEquals(EncoderRecoveryOutcome.GAVE_UP, reports.last().outcome)
   }
 
+  // A clock under 30 s is within the window's length of its unset start of zero.
+  @Test
+  fun `the first fault opens the window even when the clock reads under 30 seconds`() {
+    newStream()
+    listOf(5_000L, 15_000L, 25_000L, 33_000L).forEach {
+      nowMs = it
+      video.value.fault()
+      held.run()
+    }
+
+    assertEquals(3, video.value.resets)
+    assertEquals(EncoderRecoveryOutcome.GAVE_UP, reports.last().outcome)
+  }
+
   @Test
   fun `a restart the error callback declines is a give-up`() {
     newStream()
