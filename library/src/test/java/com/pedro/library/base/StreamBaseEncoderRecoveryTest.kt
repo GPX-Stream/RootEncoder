@@ -461,7 +461,8 @@ class StreamBaseEncoderRecoveryTest {
     }
     listOf(0L, 15_000L, 29_000L).forEach(::faultAt)
 
-    // Opens the second window, which then holds two more restarts and no third.
+    // The fault at 31 s opens a second window, which holds the faults at 40 s and 50 s too. The
+    // fault at 61 s, 30 s after it opened, is its fourth.
     listOf(31_000L, 40_000L, 50_000L).forEach(::faultAt)
     assertEquals(6, video.value.resets)
 
