@@ -34,6 +34,16 @@ class GlStartGateTest {
   private val running = AtomicBoolean(false)
   private val gate = GlStartGate { running.get() }
 
+  // GPX patch — waits until [caller] is stopped at the gate's monitor, which is where the test needs
+  // it. A fixed sleep passed without the race when the thread was late.
+  private fun awaitBlockedAtTheGate(caller: Thread) {
+    val end = System.currentTimeMillis() + 5_000
+    while (caller.state != Thread.State.BLOCKED) {
+      assertTrue("the second caller did not wait at the gate: ${caller.state}", System.currentTimeMillis() < end)
+      Thread.sleep(5)
+    }
+  }
+
   @Test
   fun `two concurrent starts perform exactly one real start`() {
     val realStarts = AtomicInteger(0)
@@ -42,15 +52,15 @@ class GlStartGateTest {
     val doStart = {
       realStarts.incrementAndGet()
       firstInside.countDown()
-      // Stay inside long enough that the second caller is certain to arrive while `running` is
-      // still false -- the exact window the field logs show.
-      releaseFirst.await(2, TimeUnit.SECONDS)
+      // Stay inside until the second caller is waiting at the gate while `running` is still false --
+      // the exact window the field logs show.
+      releaseFirst.await(20, TimeUnit.SECONDS)
       running.set(true)
     }
     val a = thread { gate.start(doStart) }
     assertTrue(firstInside.await(2, TimeUnit.SECONDS))
     val b = thread { gate.start(doStart) }
-    Thread.sleep(100)
+    awaitBlockedAtTheGate(b)
     releaseFirst.countDown()
     a.join(3000)
     b.join(3000)
@@ -90,7 +100,7 @@ class GlStartGateTest {
     val a = thread {
       gate.start {
         startInside.countDown()
-        releaseStart.await(2, TimeUnit.SECONDS)
+        releaseStart.await(20, TimeUnit.SECONDS)
         running.set(true)
         order.add("start")
       }
@@ -102,7 +112,7 @@ class GlStartGateTest {
         order.add("stop")
       }
     }
-    Thread.sleep(100)
+    awaitBlockedAtTheGate(b)
     assertTrue("stop must not run while start is inside", order.isEmpty())
     releaseStart.countDown()
     a.join(3000)
