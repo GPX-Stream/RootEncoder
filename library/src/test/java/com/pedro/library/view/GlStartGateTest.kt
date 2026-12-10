@@ -34,8 +34,8 @@ class GlStartGateTest {
   private val running = AtomicBoolean(false)
   private val gate = GlStartGate { running.get() }
 
-  // GPX patch — waits until [caller] is stopped at the gate's monitor, which is where the test needs
-  // it. A fixed sleep passed without the race when the thread was late.
+  // GPX patch — waits until [caller] is stopped at the gate's monitor. A caller that has not got
+  // there yet is not racing anything, and the assertions after this would pass without the race.
   private fun awaitBlockedAtTheGate(caller: Thread) {
     val end = System.currentTimeMillis() + 5_000
     while (caller.state != Thread.State.BLOCKED) {

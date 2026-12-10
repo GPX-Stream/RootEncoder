@@ -126,7 +126,7 @@ class TransportPrimerTest {
 
     TransportPrimer.prime(transport2, null, cache, null)
 
-    // GPX patch — each of the three parameter sets, not the SPS alone.
+    // GPX patch — a client consumes all three parameter sets, so each needs its own duplicate.
     val (sps2, pps2, vps2) = transport2.lastVideoInfo!!
     assertEquals("SPS", 5, sps2.remaining())
     assertEquals("PPS", 4, pps2!!.remaining())

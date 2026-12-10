@@ -10,7 +10,7 @@ Date: 2026-12-10 00:27 AST. PR: https://github.com/GPX-Stream/RootEncoder/pull/3
 Refs GPX-Stream/gpxstream-app issue 1026. Causes C342, C343, C344, C345, C346, C347, C364.
 
 ## Outcome
-All seven fixed, test code only. No library change, no R number, the app's pin does not move.
+Six causes fixed and C364 in part, test code only. No library change, no R number, the app's pin does not move.
 Each was proved by breaking library code and seeing the test fail; the break table is in the PR body.
 `:library :srt :rtmp :whip` testDebugUnitTest: 357 tests, 0 failures, five `--rerun-tasks` runs.
 Read-only Opus review: APPROVE; its two small suggestions are applied.
@@ -24,12 +24,14 @@ Read-only Opus review: APPROVE; its two small suggestions are applied.
 - C364: waits on `ConnectGate.stopping()` and job completion instead of sleeps.
 
 ## Left open
-- Two fixed waits remain: `two disconnects do not interleave` (3 suites, 500 ms) and the silent-server
-  test in `SrtInboundSilenceTest` (2.5 s). Nothing to observe without a library change.
+- C364 is fixed in part. Fixed waits remain in `two disconnects do not interleave` (3 suites, 500 ms)
+  and the silent-server test in `SrtInboundSilenceTest` (2.5 s). I found nothing to observe without a
+  library change.
 - `firstCappedKnockMs` is still a second copy of the retry schedule. The test now pins both; merging
   them is a library change. The reviewer says it needs an unticked box on an open issue before merge.
-- Not fixed, not pinned by any test: `BaseEncoder.canReset` measures its 30 s window from the last
-  fault, so faults 29 s apart add up and the fourth gives up.
+- Open design question, deliberately not pinned: `BaseEncoder.canReset` measures its 30 s window from
+  the last fault, so faults 29 s apart add up and the fourth gives up. The edge test puts three faults
+  at one clock value so it holds whichever way that is decided.
 - Not verified: both SRT handshake phases share one deadline, so the 4 s floor's reasoning covers
   only the first phase (the audit verifier's note).
 - Reviewer, out of scope: the "retry that arrives during a stop does not start" tests cannot detect
@@ -61,11 +63,11 @@ over 10 minutes when other builds had the Mac loaded.
 <div class="wrap">
   <div class="top"><span><span class="flag">GPX</span> Stream</span><span class="eyebrow">Session Recap · RootEncoder</span></div>
   <p class="eyebrow">2026-12-10 00:27 AST</p>
-  <h1>Seven tests that could not fail</h1>
-  <p>All seven now fail when the code they check is broken. PR <a href="https://github.com/GPX-Stream/RootEncoder/pull/35">#35</a>, reviewed and approved, 357 tests pass.</p>
+  <h1>Tests that could not fail</h1>
+  <p>Six audit causes are fixed and one in part; each new check fails when the code it covers is broken. PR <a href="https://github.com/GPX-Stream/RootEncoder/pull/35">#35</a>, reviewed and approved, 357 tests pass.</p>
   <details open><summary><h2>Left open</h2></summary>
     <ul>
-      <li>Two fixed waits remain; removing them needs a library change.</li>
+      <li>C364 in part: a few fixed waits remain; removing them needs a library change.</li>
       <li>The SRT retry schedule still exists in two places. The test now checks both.</li>
       <li>An encoder that crashes every 29 s gives up on the fourth crash. Nobody has said whether that is intended.</li>
       <li>The SRT 4 s handshake floor may only cover the first of two phases (not verified).</li>

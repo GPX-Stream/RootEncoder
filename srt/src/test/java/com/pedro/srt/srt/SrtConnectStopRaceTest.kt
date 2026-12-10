@@ -43,9 +43,10 @@ import kotlin.concurrent.thread
  * connect job. Holding the connect job inside `onConnectionSuccess` and `disconnect()` inside
  * `onDisconnect` puts the stop exactly in the window, with no timing.
  *
- * GPX R65 — the stop now cancels the connect job when it begins (before the sender-stop guard), so
- * the connect job can no longer be driven past the guard to the sender start; the first test checks
- * that the cancelled job starts no sender. The R65 tests below cover a connect during a stop, the
+ * GPX R65 — the stop cancels the connect job when it begins (before the sender-stop guard), so a
+ * job held in a callback starts no sender; the first test checks that. A job already inside the
+ * sender's `start()` is the second case, held there by its stats reset, and the stop's last sender
+ * stop ends it. The R65 tests below cover a connect during a stop, the
  * stop's capped wait and the retry path (fork plan, R65).
  */
 @OptIn(ExperimentalCoroutinesApi::class)

@@ -407,13 +407,15 @@ class StreamBaseEncoderRecoveryTest {
   }
 
   @Test
-  fun `faults exactly 30 seconds apart still count against one another`() {
+  fun `a fault exactly 30 seconds after three others still counts against them`() {
     newStream()
-    repeat(4) {
+    repeat(3) {
       video.value.fault()
       held.run()
-      nowMs += 30_000
     }
+    nowMs += 30_000
+    video.value.fault()
+    held.run()
 
     assertEquals(3, video.value.resets)
     assertEquals(EncoderRecoveryOutcome.GAVE_UP, reports.last().outcome)
