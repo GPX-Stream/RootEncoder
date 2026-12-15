@@ -1828,7 +1828,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Limit.** A start a release overtook undoes what it did but not all of it: a stream start's
       transport was connected and stopped (one more `onDisconnect`), and a file a record start's controller
       opened can remain. The encoder resets and the scoped re-prepares are not refused; gpxstream-app never
-      calls them on a released engine.
+      calls them on a released engine. A preview start that wins the camera-start lock just before a release still
+      attaches its preview surface to graphics the release is stopping: a small leak on a dead instance.
       **Tests.** `StreamBaseReleasedTest`: five of the first six fail on the code before R83 (the sixth pins
       the ordinary stop's re-prepare); a seventh shows a preview start a release overtook stops its graphics.
       `StreamBaseAudioOffStartTest` still passes. Not bench-verified.

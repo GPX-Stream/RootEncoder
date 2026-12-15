@@ -1030,7 +1030,8 @@ abstract class StreamBase(
       // GPX R74 — stopSourcesImp stops every encoder, and a stopped encoder is no longer prepared.
       // Nothing else prepares them again after a failed start, because stopStream only runs for a
       // stream that is streaming, so the retry would fail on "not prepared yet" for ever.
-      if (replayable) {
+      // GPX R83 — not for a released instance: release() stops the encoders, and nothing will use them.
+      if (replayable && e !is StreamReleasedException) {
         try {
           if (!prepareEncoders()) Log.w("StreamBase", "re-prepare after a failed start returned false")
         } catch (cleanup: RuntimeException) {
