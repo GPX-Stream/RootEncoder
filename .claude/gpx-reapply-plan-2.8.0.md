@@ -1762,6 +1762,25 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       `docs/runbooks/rootencoder-fork.md`.
       Marker: `git grep -n "GPX R80"`.
 
+- [x] R81 — a connect answer says which connect it is for (gpxstream-app #1026; fork changes need no
+      yes from Andy until he says otherwise, his standing grant of 2026-12-14)
+      **Why.** The app stamps each connect answer with the ask of its last `startPublish`. A callback a
+      client posted for an earlier connect, before a stop, and delivered after the next start on the same
+      client carried the new ask, so the app could take it for the new connect's answer. Found by the
+      app's pre-beta audit by reading; not seen on a device.
+      **What changed.** `CallbackTag` (common) is a thread-local tag with `withTag`, `current` and a
+      coroutine context `element`; `ConnectTag` is the one for connects. The RTMP, SRT and WHIP clients
+      read the caller's tag in `connect()`, keep it with a connect deferred behind a stop (`ConnectGate.defer`
+      and `endStop` carry it), and launch the connect job with the tag's element, so every callback the
+      job and its children make reads that tag on whatever thread it runs. `BaseSender.start` launches the
+      send loop with the tag it was started under, so "Error send packet" carries it too. A retry keeps the
+      tag of the connect it retries. `onDisconnect` is not tagged; RTSP and UDP carry no tag.
+      **Tests.** `ConnectTagTest` (common): the tag's scope, a throw, the element across threads, the
+      gate's deferred tag, and the send loop's failure. `SrtConnectTagTest`: a tagged connect's answers, an
+      answer held past the next connect's start keeping its own tag, and a deferred connect's tag. Not
+      bench-verified.
+      Marker: `git grep -n "GPX R81"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

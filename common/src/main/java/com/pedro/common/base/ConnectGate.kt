@@ -8,7 +8,8 @@ package com.pedro.common.base
  * - a stop count, not a flag: with two stops running, the first one ending must not clear it;
  * - the generation, raised by every stop and every teardown, so a connect job of an older
  *   generation can tell it is stale and write nothing;
- * - the latest deferred connect url (the latest wins), dropped by a later stop (the stop wins).
+ * - the latest deferred connect url (the latest wins), dropped by a later stop (the stop wins),
+ *   with its connect tag (GPX R81, [ConnectTag]).
  *
  * The monitor is never held across a suspension, a callback or a join, so it cannot deadlock with
  * the main-thread hop that `onConnectionStarted` and `onDisconnect` make. [locked] is for the
@@ -29,6 +30,7 @@ class ConnectGate {
   private var stops = 0
   private var hasDeferred = false
   private var deferredUrl: String? = null
+  private var deferredTag: Any? = null
 
   inline fun <T> locked(block: () -> T): T = synchronized(lock) { block() }
 
@@ -43,6 +45,7 @@ class ConnectGate {
     generation++
     hasDeferred = false
     deferredUrl = null
+    deferredTag = null
   }
 
   /** A teardown that is not a user stop (a retry's) starts: connect jobs of the old generation go stale. */
@@ -50,23 +53,27 @@ class ConnectGate {
     generation++
   }
 
-  /** Remember a connect that arrived while stopping. The latest one wins. */
-  fun defer(url: String?) = synchronized(lock) {
+  /** Remember a connect that arrived while stopping, with its tag (GPX R81). The latest one wins. */
+  fun defer(url: String?, tag: Any?) = synchronized(lock) {
     hasDeferred = true
     deferredUrl = url
+    deferredTag = tag
   }
 
   /**
    * A stop ends. When it was the last one running and a connect is deferred, [startDeferred] runs
-   * with its url inside the monitor, so a `connect()` arriving at this moment cannot get in between.
+   * with its url and tag inside the monitor, so a `connect()` arriving at this moment cannot get in
+   * between.
    */
-  fun endStop(startDeferred: (String?) -> Unit) = synchronized(lock) {
+  fun endStop(startDeferred: (String?, Any?) -> Unit) = synchronized(lock) {
     if (stops > 0) stops--
     if (stops == 0 && hasDeferred) {
       val url = deferredUrl
+      val tag = deferredTag
       hasDeferred = false
       deferredUrl = null
-      startDeferred(url)
+      deferredTag = null
+      startDeferred(url, tag)
     }
   }
 

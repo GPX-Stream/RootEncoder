@@ -340,3 +340,6 @@ is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 **R80 (gpxstream-app #1026): the encoder restart limit counts from the first fault of its window.** The
 record, with its limit, tests and bench result (2026-12-10, forced stream-encoder crashes over WHIP), is in
 `.claude/gpx-reapply-plan-2.8.0.md`.
+
+**R81 (gpxstream-app #1026): a connect answer says which connect it is for.** The record, with its tests,
+is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

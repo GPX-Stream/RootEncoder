@@ -24,6 +24,7 @@ import com.pedro.common.ConnectionFailed
 import com.pedro.common.UrlParser
 import com.pedro.common.VideoCodec
 import com.pedro.common.base.ConnectGate
+import com.pedro.common.base.ConnectTag
 import com.pedro.common.frame.MediaFrame
 import com.pedro.common.TimeUtils
 import com.pedro.common.onMainThread
@@ -90,6 +91,9 @@ class SrtClient(private val connectChecker: ConnectChecker) {
   private var job: Job? = null
   private var scopeRetry = CoroutineScope(Dispatchers.IO)
   private var jobRetry: Job? = null
+  /** GPX R81 — the tag of the last connect started, which a retry keeps ([ConnectTag]). */
+  @Volatile
+  private var connectTag: Any? = null
 
   // GPX R65 — the stop count, the generation and the deferred connect (fork plan, R65). Never held
   // across a suspension or a callback.
@@ -254,11 +258,13 @@ class SrtClient(private val connectChecker: ConnectChecker) {
     gate.locked {
       // GPX R65 — a connect that arrives while a stop runs is remembered and started after the
       // teardown (the latest url wins). A retry's connect is dropped: the stop wins.
+      // GPX R81 — the caller's connect tag, read on its thread; a retry keeps the one it retries.
+      val tag = if (isRetry) connectTag else ConnectTag.current()
       if (gate.stopping()) {
-        if (!isRetry) gate.defer(url)
+        if (!isRetry) gate.defer(url, tag)
         return
       }
-      connectLocked(url, isRetry)
+      connectLocked(url, isRetry, tag)
     }
   }
 
@@ -273,7 +279,7 @@ class SrtClient(private val connectChecker: ConnectChecker) {
   }
 
   // Called with the gate's monitor held, so the stopping check, `isStreaming` and the launch are one step.
-  private fun connectLocked(url: String?, isRetry: Boolean) {
+  private fun connectLocked(url: String?, isRetry: Boolean, tag: Any?) {
     if (!isRetry) doingRetry = true
     if (!isStreaming || isRetry) {
       // GPX R60 — a new connection starts with no reading, so a reused client reports -1 from
@@ -282,7 +288,9 @@ class SrtClient(private val connectChecker: ConnectChecker) {
       isStreaming = true
       val gen = gate.generation
 
-      job = scope.launch {
+      // GPX R81 — every answer this connect gives, on any thread, carries its tag
+      connectTag = tag
+      job = scope.launch(ConnectTag.element(tag)) {
         if (url == null) {
           connectFailed(gen)
           onMainThread {
@@ -506,7 +514,7 @@ class SrtClient(private val connectChecker: ConnectChecker) {
               // retry scope cancelled
               isStreaming = false
               if (!scopeRetry.isActive) scopeRetry = CoroutineScope(Dispatchers.IO)
-              gate.endStop { connectLocked(it, false) }
+              gate.endStop { url, tag -> connectLocked(url, false, tag) }
             }
           }
         }
