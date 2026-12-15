@@ -8,6 +8,7 @@ import com.pedro.common.UrlParser
 import com.pedro.common.VideoCodec
 import com.pedro.common.base.ConnectGate
 import com.pedro.common.base.ConnectTag
+import com.pedro.common.base.TeardownTrace
 import com.pedro.common.frame.MediaFrame
 import com.pedro.common.onMainThread
 import com.pedro.common.socket.base.SocketType
@@ -77,6 +78,14 @@ class WhipClient(private val connectChecker: ConnectChecker) {
     // GPX R65 — one teardown at a time. Taken only by coroutines on IO, never by a caller of
     // connect(), so nothing on the main thread waits for it.
     private val teardownLock = Mutex()
+
+    /**
+     * GPX R85 — test seams. [teardownTrace] hears a teardown ask for [teardownLock] and then hold it,
+     * so a test can show a second teardown waits for the first without waiting on time;
+     * [retryLaunches] counts the retry jobs [reConnect] started. Nothing in the library reads them.
+     */
+    internal var teardownTrace: ((TeardownTrace) -> Unit)? = null
+    internal val retryLaunches = java.util.concurrent.atomic.AtomicInteger(0)
 
     @Volatile
     var isStreaming = false
@@ -623,7 +632,9 @@ class WhipClient(private val connectChecker: ConnectChecker) {
     // retry's teardown is cancelled by a user stop). The scope is replaced and the stop ends, with a
     // deferred connect started, in the `finally`, so a throw cannot leave the client stopping forever.
     private suspend fun disconnect(clear: Boolean) {
+        teardownTrace?.invoke(TeardownTrace.WAITING) // GPX R85
         teardownLock.withLock {
+            teardownTrace?.invoke(TeardownTrace.ACQUIRED) // GPX R85
             withContext(NonCancellable) {
                 val connectScope = gate.locked {
                     gate.supersede()
@@ -737,6 +748,7 @@ class WhipClient(private val connectChecker: ConnectChecker) {
         gate.locked {
             // GPX R65 — a retry that arrives during a user stop does not start.
             if (gate.stopping()) return
+            retryLaunches.incrementAndGet() // GPX R85
             jobRetry = scopeRetry.launch {
                 reTries--
                 disconnect(false)

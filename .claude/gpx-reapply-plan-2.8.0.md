@@ -1833,6 +1833,25 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       (nothing to bench: no behaviour change).
       Marker: `git grep -n "GPX R84"`.
 
+- [x] R85 — test seams for the teardown lock, the SRT read loop and retry launches (gpxstream-app #1026,
+      audit leftovers of C364 and the retry-during-stop test; no behaviour change)
+      **Why.** Four tests proved a negative by sleeping: "two disconnects do not interleave" (500 ms, in
+      the RTMP, SRT and WHIP race tests) and the SRT silent-server test (2.5 s). On a loaded machine a late
+      event passes them. "a retry that arrives during a stop does not start" could not see the
+      `gate.stopping()` guard in `reConnect`, because the stop had already cancelled the retry scope.
+      **What changed.** Each of the three clients has `internal var teardownTrace`, told `WAITING` as a
+      teardown asks for `teardownLock` and `ACQUIRED` once it holds it (`TeardownTrace`, common), and
+      `internal val retryLaunches`, counting the retry jobs `reConnect` started. `SrtClient` has `internal
+      var serverPacketTick`, called at the top of each pass of the connected read loop. Nothing in the
+      library reads them.
+      **Tests.** The interleave tests assert the order of the trace (the second teardown asks, the first
+      is let go, then the second acquires). The silent-server test waits for three passes of the read
+      loop on the moved clock. The retry tests assert no retry job was started. RTMP (77) and SRT (114)
+      tests pass on the Mac. `WhipConnectStopRaceTest` fails 16 of 17 on the Mac at this branch and at
+      `df0cea929` alike: its fake ingest listens on the LAN address and the client's offer gets "Broken
+      pipe" there, with or without the Bash sandbox; the WHIP seams are compile-checked only.
+      Marker: `git grep -n "GPX R85"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

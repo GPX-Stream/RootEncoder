@@ -353,3 +353,6 @@ encoders again.** The record, with its tests, is in `.claude/gpx-reapply-plan-2.
 
 **R84 (gpxstream-app #1026): the SRT handshake schedule has one copy.** No behaviour change. The record is
 in `.claude/gpx-reapply-plan-2.8.0.md`.
+
+**R85 (gpxstream-app #1026): test seams for the teardown lock, the SRT read loop and retry launches.** No
+behaviour change. The record, with the WHIP test limit on the Mac, is in `.claude/gpx-reapply-plan-2.8.0.md`.

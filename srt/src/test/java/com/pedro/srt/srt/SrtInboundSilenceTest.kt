@@ -130,10 +130,13 @@ class SrtInboundSilenceTest {
     srv.answer = false // from here the peer is silent, so nothing re-stamps the reading
     waitUntil(2_000) { c.getInboundSilenceMs() >= 0 }
 
-    // The server now sends nothing. Move the clock 6 s past the old 5.5 s limit and give the
-    // old one-second check more than one tick to act.
+    // The server now sends nothing. Move the clock 6 s past the old 5.5 s limit and let the
+    // connected read loop, where a silence check would act, make two full passes on the moved
+    // clock (GPX R85: counted by its tick seam, not waited for).
+    val ticks = java.util.concurrent.atomic.AtomicInteger(0)
+    c.serverPacketTick = { ticks.incrementAndGet() }
     offsetMs.addAndGet(6_000)
-    Thread.sleep(2_500)
+    waitUntil(10_000) { ticks.get() >= 3 }
 
     assertTrue("the reading climbs past 5.5 s", c.getInboundSilenceMs() >= 6_000)
     assertEquals("the client reports nothing on silence", emptyList<String>(), checker.failures.toList())
