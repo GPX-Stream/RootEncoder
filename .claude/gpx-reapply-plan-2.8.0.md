@@ -1774,7 +1774,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       and `endStop` carry it), and launch the connect job with the tag's element, so every callback the
       job and its children make reads that tag on whatever thread it runs. `BaseSender.start` launches the
       send loop with the tag it was started under, so "Error send packet" carries it too. A retry keeps the
-      tag of the connect it retries. `onDisconnect` is not tagged; neither are `onNewBitrate` and
+      tag of the connect it retries. `onDisconnect` is not tagged by R81 (R86 tags it with the stop's
+      caller); neither are `onNewBitrate` and
       `onStreamingStats`, which `BitrateManager` and `StreamingStatsMonitor` post to the main looper
       (measurements, not answers). RTSP and UDP carry no tag.
       **Tests.** `ConnectTagTest` (common): the tag's scope, a throw, the element across threads, the
@@ -1881,8 +1882,12 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       tag, so its callbacks carry the connect's tag.
       **Tests.** `SrtConnectTagTest`: a stop's close carries the stop's tag and an untagged stop's carries
       none; a connect deferred behind a tagged stop answers with its own tag while the stop's close carries
-      the stop's. Both fail without R86. common 135, srt 116, rtmp 77, whip 50 pass (`--no-daemon`, outside
-      the sandbox). Not bench-verified.
+      the stop's. Both fail without R86. common 135, srt 117, rtmp 77, whip 50 pass (`--no-daemon`, outside
+      the sandbox). The tests run Main as `UnconfinedTestDispatcher`, so the tag's survival across the real
+      hop to the main thread rests on the coroutine library's rules, not on a run. Not bench-verified. Note for
+      the consumer: `GenericTransport.disconnect()` (RTMP, SRT) does nothing once its transport state was
+      reset (after a failed start, on a second stop), so such a stop raises no `onDisconnect`; the app only
+      calls `stopStream` on a streaming engine.
       Marker: `git grep -n "GPX R86"`.
 
 ## Correction to R14's scope

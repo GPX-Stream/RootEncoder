@@ -264,4 +264,28 @@ class SrtConnectTagTest {
       stopLeakedSender(client)
     }
   }
+
+  /** GPX R86 — a connect asked with no tag behind a tagged stop carries no tag, not the stop's. */
+  @Test
+  fun `an untagged connect held behind a tagged stop does not take the stop's tag`() {
+    val checker = TagChecker()
+    val client = SrtClient(checker)
+    try {
+      ConnectTag.withTag("A") { client.connect(server!!.url) }
+      waitUntil("connect A streaming") { running(client) }
+
+      checker.holdDisconnect = true
+      ConnectTag.withTag("S") { client.disconnect() }
+      await("the stop is running", checker.disconnectEntered)
+      client.connect(server!!.url)
+      checker.releaseDisconnect.countDown()
+
+      waitUntil("the deferred connect streaming") { checker.answers.count { it.first == "success" } == 2 }
+      assertEquals(listOf<Pair<String, Any?>>("started" to null, "success" to null), checker.answers.drop(2))
+      assertEquals(listOf<Any?>("S"), checker.closeTags.toList())
+    } finally {
+      checker.releaseDisconnect.countDown()
+      stopAndWait(client, checker)
+    }
+  }
 }
