@@ -624,7 +624,8 @@ class WhipClient(private val connectChecker: ConnectChecker) {
             scope.cancel()
             scopeRetry.cancel()
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        // GPX R86 — the stop's onDisconnect carries the caller's tag, read here on the calling thread
+        CoroutineScope(Dispatchers.IO).launch(ConnectTag.element(ConnectTag.current())) {
             disconnect(true)
         }
     }

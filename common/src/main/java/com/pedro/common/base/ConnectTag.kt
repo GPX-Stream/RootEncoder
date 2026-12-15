@@ -11,11 +11,14 @@ package com.pedro.common.base
  * next one started.
  *
  * A retry (`connect(url, isRetry = true)`, `reConnect`) keeps the tag of the connect it retries.
- * `onDisconnect` is not tagged: it answers a stop, not a connect. `onNewBitrate` and
+ * GPX R86 — `onDisconnect` answers a stop, and carries the tag of the `disconnect()` call that
+ * started it, read on the calling thread: a caller wraps its stop in [withTag] as it wraps a
+ * connect. A stop made inside a connect's tag (a start that fails and stops its transport) carries
+ * the connect's tag. A retry's own teardown raises no `onDisconnect`. `onNewBitrate` and
  * `onStreamingStats` are posted to the main looper by `BitrateManager` and `StreamingStatsMonitor`
  * and read null: they are measurements, not answers. The RTMP, SRT and WHIP clients carry tags; RTSP
  * and UDP do not, and their callbacks read null.
  *
- * Fork plan entry: R81.
+ * Fork plan entries: R81, R86.
  */
 object ConnectTag : CallbackTag()

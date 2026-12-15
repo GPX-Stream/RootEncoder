@@ -1862,10 +1862,28 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Tests.** The interleave tests assert the order of the trace (the second teardown asks, the first
       is let go, then the second acquires). The silent-server test waits for three passes of the read
       loop on the moved clock. The retry tests assert no retry job was started. RTMP (77) and SRT (114)
-      tests pass on the Mac. `WhipConnectStopRaceTest` fails 16 of 17 on the Mac at this branch and at
-      `df0cea929` alike: its fake ingest listens on the LAN address and the client's offer gets "Broken
-      pipe" there, with or without the Bash sandbox; the WHIP seams are compile-checked only.
+      tests pass on the Mac. WHIP (50) passes too, run with `--no-daemon` outside Claude Code's Bash
+      sandbox; a first report that it failed 16 of 17 came from a Gradle daemon started inside that
+      sandbox, which kept the test JVM from reaching the fake ingest's LAN address. The WHIP interleave
+      test fails with `teardownLock` removed.
       Marker: `git grep -n "GPX R85"`.
+
+- [x] R86 — a stop's `onDisconnect` carries the tag of the call that stopped it (gpxstream-app #1026, audit
+      cause C48 part 2; Andy's standing grant of 2026-12-14)
+      **Why.** R81 tags connect answers but not `onDisconnect`, so gpxstream-app could name a close only by
+      the order of the stops it issued. A stop forgotten at its 10 s limit, a failed start's own cleanup and
+      an out-of-order close across a transport swap could take the wrong stop's name.
+      **What changed.** In the RTMP, SRT and WHIP clients `disconnect()` reads `ConnectTag.current()` on the
+      calling thread and launches its teardown with that tag's element, so the `onDisconnect` the teardown
+      makes (through `withContext` and `onMainThread`) carries it. A stop made inside a connect's tag (a
+      failed start stopping its transport) carries the connect's tag. A retry's own teardown raises no
+      `onDisconnect`. A connect held behind the stop and started from its teardown launches with its own
+      tag, so its callbacks carry the connect's tag.
+      **Tests.** `SrtConnectTagTest`: a stop's close carries the stop's tag and an untagged stop's carries
+      none; a connect deferred behind a tagged stop answers with its own tag while the stop's close carries
+      the stop's. Both fail without R86. common 135, srt 116, rtmp 77, whip 50 pass (`--no-daemon`, outside
+      the sandbox). Not bench-verified.
+      Marker: `git grep -n "GPX R86"`.
 
 ## Correction to R14's scope
 

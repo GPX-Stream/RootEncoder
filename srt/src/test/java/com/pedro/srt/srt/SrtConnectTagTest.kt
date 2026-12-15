@@ -93,7 +93,11 @@ class SrtConnectTagTest {
 
     val disconnects = java.util.concurrent.atomic.AtomicInteger(0)
 
+    // GPX R86 — the tag each close carried.
+    val closeTags = CopyOnWriteArrayList<Any?>()
+
     override fun onDisconnect() {
+      closeTags += ConnectTag.current()
       disconnects.incrementAndGet()
       if (holdDisconnect) {
         holdDisconnect = false
@@ -198,7 +202,7 @@ class SrtConnectTagTest {
       waitUntil("connect A streaming") { running(client) }
 
       checker.holdDisconnect = true
-      client.disconnect()
+      ConnectTag.withTag("S") { client.disconnect() }
       await("the stop is running", checker.disconnectEntered)
       ConnectTag.withTag("B") { client.connect(server!!.url) }
       checker.releaseDisconnect.countDown()
@@ -208,6 +212,9 @@ class SrtConnectTagTest {
         listOf<Pair<String, Any?>>("started" to "A", "success" to "A", "started" to "B", "success" to "B"),
         checker.answers.toList(),
       )
+      // GPX R86 — the stop's close carries the stop's tag; the connect it held, started from that stop's teardown,
+      // still answers with its own.
+      assertEquals(listOf<Any?>("S"), checker.closeTags.toList())
     } finally {
       checker.releaseDisconnect.countDown()
       stopAndWait(client, checker)
@@ -232,6 +239,29 @@ class SrtConnectTagTest {
       )
     } finally {
       stopAndWait(client, checker)
+    }
+  }
+
+  /** GPX R86 — a stop's close carries the tag of the `disconnect()` call; one made outside any tag carries none. */
+  @Test
+  fun `a stop's close carries the tag of the call that stopped it`() {
+    val checker = TagChecker()
+    val client = SrtClient(checker)
+    try {
+      ConnectTag.withTag("A") { client.connect(server!!.url) }
+      waitUntil("streaming") { running(client) }
+
+      ConnectTag.withTag("S1") { client.disconnect() }
+      waitUntil("the first stop reported") { checker.disconnects.get() == 1 }
+      ConnectTag.withTag("A2") { client.connect(server!!.url) }
+      waitUntil("streaming again") { running(client) }
+      client.disconnect()
+      waitUntil("the second stop reported") { checker.disconnects.get() == 2 }
+
+      assertEquals(listOf<Any?>("S1", null), checker.closeTags.toList())
+      assertEquals(null, ConnectTag.current())
+    } finally {
+      stopLeakedSender(client)
     }
   }
 }
