@@ -1820,6 +1820,19 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       ordinary stop's re-prepare). `StreamBaseAudioOffStartTest` still passes. Not bench-verified.
       Marker: `git grep -n "GPX R83"`.
 
+- [x] R84 — the SRT handshake schedule has one copy (gpxstream-app #1026, audit leftover of C343; no
+      behaviour change)
+      **Why.** `firstCappedKnockMs` (R48's budget floor) walked its own copy of R8's doubling, and
+      `pollHandshake` sent by another. A change to one would leave the floor short of the knock it exists
+      to reach, with no test failing.
+      **What changed.** `nextKnockGapMs` in `HandshakeTimeout.kt` is the schedule; both use it. The
+      numbers are unchanged (knocks at 0, 250, 750, 1750 and 3750 ms; floor 4000 ms).
+      **Knowingly untouched.** The two phases still share one deadline (R48's note); whether the
+      conclusion phase needs its own quiet gap is a question for the consumer (gpxstream-app #1026).
+      **Tests.** `HandshakeTimeoutTest` gains the gap sequence; the existing cases pass. Not bench-verified
+      (nothing to bench: no behaviour change).
+      Marker: `git grep -n "GPX R84"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

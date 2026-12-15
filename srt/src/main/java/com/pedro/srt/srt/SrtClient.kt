@@ -460,7 +460,7 @@ class SrtClient(private val connectChecker: ConnectChecker) {
       val now = nowMs()
       if (lastSendMs == 0L || now - lastSendMs >= gapMs) {
         send()
-        if (lastSendMs != 0L) gapMs = (gapMs * 2).coerceAtMost(HANDSHAKE_RETRANSMIT_CAP_MS)
+        if (lastSendMs != 0L) gapMs = nextKnockGapMs(gapMs) // GPX R84 — the one schedule
         lastSendMs = now
       }
       val handshake = try {

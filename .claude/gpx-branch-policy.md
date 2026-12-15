@@ -350,3 +350,6 @@ bench-verified.
 
 **R83 (gpxstream-app #1026): a released stream refuses every start, and a stop on it does not prepare its
 encoders again.** The record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R84 (gpxstream-app #1026): the SRT handshake schedule has one copy.** No behaviour change. The record is
+in `.claude/gpx-reapply-plan-2.8.0.md`.
