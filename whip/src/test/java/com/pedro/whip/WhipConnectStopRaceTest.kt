@@ -48,6 +48,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import com.pedro.common.base.TeardownTrace
 
 /**
  * GPX R62 — whether a stop that lands between `onConnectionSuccess` and `whipSender.start()` leaves a
@@ -630,14 +631,24 @@ class WhipConnectStopRaceTest {
       client.connect(ingest!!.url)
       waitUntil("running") { running(client) }
 
+      // GPX R85 — the teardown seam's reports, in order, show the second teardown waiting: it asks
+      // for the lock while the first holds it, and gets it only after the first is let go.
+      val trace = CopyOnWriteArrayList<String>()
+      val secondWaiting = CountDownLatch(1)
+      client.teardownTrace = { step ->
+        trace += step.name
+        if (step == TeardownTrace.WAITING && trace.count { it == "WAITING" } == 2) secondWaiting.countDown()
+      }
       client.disconnect()
       await("first onDisconnect entered", checker.disconnectEntered)
       client.disconnect()
-      Thread.sleep(500)
+      await("the second teardown asked for the lock", secondWaiting)
       assertEquals("the second teardown waits for the first", 1, checker.disconnects.get())
 
+      trace += "first let go"
       checker.releaseDisconnect.countDown()
       waitUntil("both teardowns finished") { checker.disconnects.get() == 2 && !stopping(client) }
+      assertEquals(listOf("WAITING", "ACQUIRED", "WAITING", "first let go", "ACQUIRED"), trace.toList())
       assertFalse(client.isStreaming)
       assertFalse(running(client))
       assertEquals(emptyList<String>(), checker.failures.toList())
@@ -735,6 +746,8 @@ class WhipConnectStopRaceTest {
       client.disconnect()
       await("onDisconnect entered", checker.disconnectEntered)
       client.reConnect(50)
+      // GPX R85 — the retry was refused before it launched a job, not launched and then cancelled
+      assertEquals("no retry job was started", 0, client.retryLaunches.get())
       // GPX patch — reConnect decides before it returns: a refused retry leaves no job, and a job it
       // did start is waited for, still inside the gated stop
       (field(client, "jobRetry") as Job?)?.let { retry -> waitUntil("the retry job ended") { retry.isCompleted } }

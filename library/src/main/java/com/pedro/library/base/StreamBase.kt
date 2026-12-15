@@ -97,6 +97,8 @@ import kotlin.math.max
  *   on across a stop and start and into a new instance.
  * - **R69** — an encoder that faults is restarted on a recovery thread of this class, which gives
  *   the new surface to the graphics layer ([setEncoderRecoveryListener]).
+ * - **R83** — a released instance refuses every start with [StreamReleasedException] until it is
+ *   prepared again, and a stop on it skips the re-prepare.
  * - **GPX patch** — a `sourcesRunning` flag making `startSources`/`stopSources` idempotent and
  *   transactional, and an `isOnPreview` ordering fix in `startPreview`. The same lifecycle paths sit
  *   under R30's mutual exclusion and R45's serialized GL and video-source start.
@@ -233,7 +235,8 @@ abstract class StreamBase(
     private set
   private var differentRecordResolution = false
   private val previewCallback = PreviewCallback(
-    onCreated = { surface, width, height -> if (!isOnPreview) startPreview(surface, width, height) },
+    // GPX R83 — a released instance's callback stays registered; a surface created after the release starts nothing.
+    onCreated = { surface, width, height -> if (!isOnPreview && !released) startPreview(surface, width, height) },
     onChanged = { width, height -> getGlInterface().setPreviewResolution(width, height) },
     onDestroyed = { if (isOnPreview) stopPreview(true) }
   )
@@ -283,6 +286,8 @@ abstract class StreamBase(
     if (isStreaming || isRecording || isOnPreview) {
       throw IllegalStateException("Stream, record and preview must be stopped before prepareVideo")
     }
+    // GPX R83 — preparing a released instance again is how a caller says it uses it again.
+    released = false
     // GPX R18 — a new prepare means a new negotiated format is coming. Drop the old one so
     // getLastStreamVideoFormat() reports null rather than the previous configuration's format.
     lastStreamVideoFormat = null
@@ -370,6 +375,7 @@ abstract class StreamBase(
    * Must be called after prepareVideo and prepareAudio
    */
   fun startStream(endPoint: String) {
+    refuseIfReleased("startStream") // GPX R83
     if (isStreaming) throw IllegalStateException("Stream already started, stopStream before startStream again")
     isStreaming = true
     // Keep the flag and the transport consistent if source startup fails.
@@ -458,11 +464,15 @@ abstract class StreamBase(
     // sources between this `!isRecording` read and stopSources(), and this would then tear a live
     // recording's sources down. Holds no muxer join (stopStreamImp is transport only).
     return synchronized(lifecycleLock) {
-      if (!isRecording) {
-        stopSources()
-        prepareEncoders()
-      } else {
-        true
+      when {
+        // GPX R83 — a released instance's encoders are not prepared again: nothing will use them,
+        // and release() tears the sources down itself.
+        released -> false
+        !isRecording -> {
+          stopSources()
+          prepareEncoders()
+        }
+        else -> true
       }
     }
   }
@@ -474,6 +484,7 @@ abstract class StreamBase(
    */
   @JvmOverloads
   fun startRecord(path: String, tracks: RecordController.RecordTracks? = null, listener: RecordController.Listener) {
+    refuseIfReleased("startRecord") // GPX R83 — before the controller opens a file
     if (isRecording) throw IllegalStateException("Record already started, stopRecord before startRecord again")
     val usedTracks = tracks ?: if (videoSource is NoVideoSource) RecordController.RecordTracks.AUDIO
         else if (audioSource is NoAudioSource) RecordController.RecordTracks.VIDEO
@@ -514,11 +525,13 @@ abstract class StreamBase(
     // startStream could set isStreaming and start the sources between this `!isStreaming` read and
     // stopSources(), tearing a live stream's sources down. Runs after the join, so it wraps no join.
     return synchronized(lifecycleLock) {
-      if (!isStreaming) {
-        stopSources()
-        prepareEncoders()
-      } else {
-        true
+      when {
+        released -> false // GPX R83 — as in stopStream
+        !isStreaming -> {
+          stopSources()
+          prepareEncoders()
+        }
+        else -> true
       }
     }
   }
@@ -578,6 +591,7 @@ abstract class StreamBase(
    * Must be called after prepareVideo.
    */
   fun startPreview(surface: Surface, width: Int, height: Int) {
+    refuseIfReleased("startPreview") // GPX R83
     if (!surface.isValid) throw IllegalArgumentException("Make sure the Surface is valid")
     if (isOnPreview) throw IllegalStateException("Preview already started, stopPreview before startPreview again")
     // GPX patch — isOnPreview flips only once the sources have started. stopSources() reads it to
@@ -586,7 +600,7 @@ abstract class StreamBase(
     // GPX R45 — glInterface.start() is idempotent and serialized (GlStartGate), and the video-source
     // check-plus-start is serialized by startVideoSourceIfNeeded(); this call site takes no other lock.
     if (!glInterface.isRunning) glInterface.start()
-    startVideoSourceIfNeeded()
+    startVideoSourceIfNeededOrUndoGraphics() // GPX R83
     isOnPreview = true
     glInterface.attachPreview(surface)
     glInterface.setPreviewResolution(width, height)
@@ -854,10 +868,11 @@ abstract class StreamBase(
    * No-op while streaming or on preview.
    */
   fun warmSources() {
+    refuseIfReleased("warmSources") // GPX R83
     if (isStreaming || isOnPreview) return
     // GPX R45 — same serialization as startPreview: takes only the video-source start lock.
     if (!glInterface.isRunning) glInterface.start()
-    startVideoSourceIfNeeded()
+    startVideoSourceIfNeededOrUndoGraphics() // GPX R83
   }
 
   /**
@@ -880,6 +895,25 @@ abstract class StreamBase(
    */
   @Volatile
   private var sourcesRunning = false
+
+  /**
+   * GPX R83 — set as [release] begins and cleared by [prepareVideo]. While set, [startStream],
+   * [startRecord], [startPreview] and [warmSources] throw [StreamReleasedException], and [stopStream]
+   * and [stopRecord] skip the re-prepare that follows their stop. A start refused at its entry has
+   * changed nothing. A start a release overtook is refused at its source start and undoes what it
+   * did: a stream start stops its transport (one more `onDisconnect`), a record start stops the
+   * controller (a file it opened can remain), a preview or warm start stops the graphics it started.
+   * The encoder resets and the scoped re-prepares are not refused. A caller that read this instance on one thread and starts it
+   * on another (gpxstream-app's record lane) could otherwise open a file, start the graphics and the
+   * shared video source on a released instance, fail on its unprepared encoders, and stop that video
+   * source under the instance that replaced this one.
+   */
+  @Volatile
+  private var released = false
+
+  private fun refuseIfReleased(doing: String) {
+    if (released) throw StreamReleasedException("Cannot $doing: this stream was released")
+  }
 
   /**
    * GPX R30 — serializes the shared source/encoder lifecycle mutations across the two threads the
@@ -918,8 +952,26 @@ abstract class StreamBase(
   private val videoSourceStartLock = Any()
 
   private fun startVideoSourceIfNeeded() = synchronized(videoSourceStartLock) {
+    // GPX R83 — checked under the lock release() sets the flag under, so either this start sees the
+    // release, or it finished before the flag was set and release()'s final stop ends it.
+    refuseIfReleased("start the video source")
     if (!videoSource.isRunning()) {
       videoSource.start(glInterface.surfaceTexture)
+    }
+  }
+
+  /**
+   * GPX R83 — for [startPreview] and [warmSources], which start the graphics outside any lock before
+   * the video source: when the video source start is refused because a release began meanwhile, the
+   * graphics this call may have started after release()'s own stop are stopped again, unless a stream
+   * or recording holds them.
+   */
+  private fun startVideoSourceIfNeededOrUndoGraphics() {
+    try {
+      startVideoSourceIfNeeded()
+    } catch (e: StreamReleasedException) {
+      if (!isStreaming && !isRecording) runCatching { glInterface.stop() }.exceptionOrNull()?.let(e::addSuppressed)
+      throw e
     }
   }
 
@@ -937,6 +989,10 @@ abstract class StreamBase(
   // GPX R30 — synchronized: the shared source/encoder bring-up must not interleave with a
   // concurrent bring-up, teardown or re-prepare on the other thread.
   private fun startSources() = synchronized(lifecycleLock) {
+    // GPX R83 — checked again under the lock: a release that began after the caller's own check
+    // must not have the sources started again on this instance (the video source can be shared with
+    // the instance that replaces this one).
+    refuseIfReleased("start the sources")
     if (sourcesRunning) return
     // GPX R69 — see recoveryExecutor.
     if ((recoveryExecutor as? ExecutorService)?.isShutdown == true) {
@@ -974,7 +1030,8 @@ abstract class StreamBase(
       // GPX R74 — stopSourcesImp stops every encoder, and a stopped encoder is no longer prepared.
       // Nothing else prepares them again after a failed start, because stopStream only runs for a
       // stream that is streaming, so the retry would fail on "not prepared yet" for ever.
-      if (replayable) {
+      // GPX R83 — not for a released instance: release() stops the encoders, and nothing will use them.
+      if (replayable && e !is StreamReleasedException) {
         try {
           if (!prepareEncoders()) Log.w("StreamBase", "re-prepare after a failed start returned false")
         } catch (cleanup: RuntimeException) {
@@ -1025,6 +1082,10 @@ abstract class StreamBase(
    * You must call it after finish all the work.
    */
   fun release() {
+    // GPX R83 — first, so a start that arrives from another thread while this runs is refused; under
+    // the video-source start lock, so a preview or warm start that is starting the camera finishes
+    // before the flag is set (and is stopped below) or sees it.
+    synchronized(videoSourceStartLock) { released = true }
     if (isStreaming) stopStream()
     if (isRecording) stopRecord()
     if (isOnPreview) stopPreview()
@@ -1033,6 +1094,10 @@ abstract class StreamBase(
     synchronized(lifecycleLock) {
       sourcesRunning = false
       stopSourcesImp()
+      // GPX R83 — whatever isOnPreview says: a preview start that finished as this release began set it
+      // after the stopPreview check above.
+      videoSource.stop()
+      glInterface.stop()
     }
     // GPX R69 — a recovery still queued runs, finds the sources down and does nothing.
     (recoveryExecutor as? ExecutorService)?.shutdown()

@@ -238,7 +238,8 @@ abstract class BaseSender(
         running = true
         // GPX R72 — after running, so the keyframe that answers is not thrown away
         requestKeyframeAtStart()
-        job = scope.launch {
+        // GPX R81 — the send loop's failure answers carry the tag of the connect that started it
+        job = scope.launch(ConnectTag.element(ConnectTag.current())) {
             val bitrateTask = async {
                 while (scope.isActive && running) {
                     try {

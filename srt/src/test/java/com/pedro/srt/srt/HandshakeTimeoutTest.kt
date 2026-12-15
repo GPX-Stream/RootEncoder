@@ -52,6 +52,15 @@ class HandshakeTimeoutTest {
 
   // GPX R48 — the handshake budget floor.
 
+  /** GPX R84 — the one schedule both the client's loop and the floor walk. */
+  @Test
+  fun `each knock's gap doubles the last one up to the cap`() {
+    assertEquals(500L, nextKnockGapMs(HANDSHAKE_RETRANSMIT_MS))
+    assertEquals(2_000L, nextKnockGapMs(1_000L))
+    assertEquals("a gap at the cap stays there", 2_000L, nextKnockGapMs(HANDSHAKE_RETRANSMIT_CAP_MS))
+    assertEquals("a doubling past the cap is cut to it", 2_000L, nextKnockGapMs(1_500L))
+  }
+
   @Test
   fun `R8's first knock after a capped gap goes out at 3750 ms`() {
     // knocks at 0, 250, 750, 1750, 3750: gaps 250, 500, 1000, then the 2000 cap

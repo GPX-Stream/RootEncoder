@@ -1755,8 +1755,117 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       within 30 seconds of the first is a give-up" passes on both. "the first fault opens the window even
       when the clock reads under 30 seconds" fails without the `resetAttempts == 0` check. `gradlew clean assembleDebug test
       --continue` on the Mac passed before that last test was added: 582 debug unit tests, 0 failures, 0 skipped. The `:library`
-      tests passed with it. Not bench-verified.
+      tests passed with it. **Bench, 2026-12-10, on the PDT** at the app pin `df0cea929` (WHIP, HDMI input,
+      recording on, forced stream-encoder crash): 4 crashes about 12 s apart were each restarted; 4 crashes about
+      3 s apart ended in a give-up on the fourth, and the app rebuilt the encoder. Not run: a record-encoder crash,
+      SRT and RTMP, a real codec crash, the picture at a receiver. The record is change 39 in gpxstream-app's
+      `docs/runbooks/rootencoder-fork.md`.
       Marker: `git grep -n "GPX R80"`.
+
+- [x] R81 — a connect answer says which connect it is for (gpxstream-app #1026; fork changes need no
+      yes from Andy until he says otherwise, his standing grant of 2026-12-14)
+      **Why.** The app stamps each connect answer with the ask of its last `startPublish`. A callback a
+      client posted for an earlier connect, before a stop, and delivered after the next start on the same
+      client carried the new ask, so the app could take it for the new connect's answer. Found by the
+      app's pre-beta audit by reading; not seen on a device.
+      **What changed.** `CallbackTag` (common) is a thread-local tag with `withTag`, `current` and a
+      coroutine context `element`; `ConnectTag` is the one for connects. The RTMP, SRT and WHIP clients
+      read the caller's tag in `connect()`, keep it with a connect deferred behind a stop (`ConnectGate.defer`
+      and `endStop` carry it), and launch the connect job with the tag's element, so every callback the
+      job and its children make reads that tag on whatever thread it runs. `BaseSender.start` launches the
+      send loop with the tag it was started under, so "Error send packet" carries it too. A retry keeps the
+      tag of the connect it retries. `onDisconnect` is not tagged; neither are `onNewBitrate` and
+      `onStreamingStats`, which `BitrateManager` and `StreamingStatsMonitor` post to the main looper
+      (measurements, not answers). RTSP and UDP carry no tag.
+      **Tests.** `ConnectTagTest` (common): the tag's scope, a throw, the element across threads, the
+      gate's deferred tag, and the send loop's failure. `SrtConnectTagTest`: a tagged connect's answers, an
+      answer held past the next connect's start keeping its own tag, a deferred connect's tag, and a retry
+      keeping its connect's tag. Not bench-verified.
+      Marker: `git grep -n "GPX R81"`.
+
+- [x] R82 — a camera report says which open it is for, and a refused or overtaken open does not mark the
+      camera running (gpxstream-app #1026, audit causes C9 and C53; Andy's standing grant of 2026-12-14)
+      **Why.** `openCameraId` set `isRunning` after its wait however the wait ended: an error, a disconnect
+      or an open a close had overtaken all left it true with no camera open. `StreamBase` skips starting the
+      video source while that flag is true, so a stop that landed inside an open could leave the next start
+      with no camera picture. Separately, the app stamps each camera report with the ask of its last open,
+      so a report for an earlier open delivered after the next one began carried the new ask. Found by the
+      app's pre-beta audit by reading; not seen on a device.
+      **What changed.** `CameraOpenTag` (a `CallbackTag`, R81) is read on the calling thread in
+      `openCameraId` and set around every `CameraCallbacks` call that open causes, the capture session's
+      callbacks and a reopen they start included. `isRunning` is set only when this open's own `onOpened`
+      resolved the wait and the open is still current, checked and set under `runningLock`, the lock
+      `closeCamera` moves the generation under; it is set before the characteristics read, which can throw
+      after a real open. With no camera open, nothing after the wait runs (no `onCameraChanged`).
+      `onOpened`'s generation check and its device assignment are one step under the same lock, and
+      `closeCamera` takes the device to close under it, so a close cannot land between them and leave a
+      device assigned that nothing closes. `isRunning` is volatile.
+      **Limit.** An open whose capture session fails at once still reports "opened" after the failure (the
+      audit's order 1 in `pass2-seam-camera-fork-2`); both reports carry the same tag.
+      **Tests.** `Camera2ApiManagerOpenTest` (`:encoder` gains mockito-kotlin for tests): a good open, an
+      error, a disconnect, an open a close overtook, and a report held past the next open's start. All five
+      fail on the code before R82. Not bench-verified.
+      Marker: `git grep -n "GPX R82"`.
+
+- [x] R83 — a released stream refuses every start, and a stop on it does not prepare its encoders again
+      (gpxstream-app #1026, audit causes C50 and C52; Andy's standing grant of 2026-12-14)
+      **Why.** `StreamBase` kept no released flag. gpxstream-app reads its engine on one thread and starts a
+      recording on another; when a rebuild released the engine in between, `startRecord` opened a file,
+      started the graphics, the microphone and the video source the app shares between engines, failed on
+      the released encoders ("not prepared yet"), and its cleanup stopped that shared video source under
+      the engine that replaced this one. A stop on a released engine prepared its encoders again, which
+      allocates codecs nothing will use. Found by the app's pre-beta audit by reading.
+      **What changed.** `release()` sets `released` first, under `videoSourceStartLock`. `startStream`,
+      `startRecord` (before the controller opens a file), `startPreview` and `warmSources` throw
+      `StreamReleasedException` (an `IllegalStateException`) while it is set. `startSources` checks it again
+      under `lifecycleLock` and `startVideoSourceIfNeeded` under `videoSourceStartLock`, so a release that
+      begins after a start's own check still starts nothing; a preview or warm start refused there stops
+      the graphics it started unless a stream or recording holds them. `release()`'s final block stops the
+      video source and the graphics whatever `isOnPreview` says. The `autoHandle` surface callback starts
+      no preview on a released instance. `stopStream` and `stopRecord` still stop the transport and the
+      recording, then skip `stopSources`/`prepareEncoders` and return false. `prepareVideo` clears the flag
+      once its own checks pass: preparing again is how a caller reuses an instance.
+      **Limit.** A start a release overtook undoes what it did but not all of it: a stream start's
+      transport was connected and stopped (one more `onDisconnect`), and a file a record start's controller
+      opened can remain. The encoder resets and the scoped re-prepares are not refused; gpxstream-app never
+      calls them on a released engine. A preview start that wins the camera-start lock just before a release still
+      attaches its preview surface to graphics the release is stopping: a small leak on a dead instance.
+      **Tests.** `StreamBaseReleasedTest`: five of the first six fail on the code before R83 (the sixth pins
+      the ordinary stop's re-prepare); a seventh shows a preview start a release overtook stops its graphics.
+      `StreamBaseAudioOffStartTest` still passes. Not bench-verified.
+      Marker: `git grep -n "GPX R83"`.
+
+- [x] R84 — the SRT handshake schedule has one copy (gpxstream-app #1026, audit leftover of C343; no
+      behaviour change)
+      **Why.** `firstCappedKnockMs` (R48's budget floor) walked its own copy of R8's doubling, and
+      `pollHandshake` sent by another. A change to one would leave the floor short of the knock it exists
+      to reach, with no test failing.
+      **What changed.** `nextKnockGapMs` in `HandshakeTimeout.kt` is the schedule; both use it. The
+      numbers are unchanged (knocks at 0, 250, 750, 1750 and 3750 ms; floor 4000 ms).
+      **Knowingly untouched.** The two phases still share one deadline (R48's note); whether the
+      conclusion phase needs its own quiet gap is a question for the consumer (gpxstream-app #1026).
+      **Tests.** `HandshakeTimeoutTest` gains the gap sequence; the existing cases pass. Not bench-verified
+      (nothing to bench: no behaviour change).
+      Marker: `git grep -n "GPX R84"`.
+
+- [x] R85 — test seams for the teardown lock, the SRT read loop and retry launches (gpxstream-app #1026,
+      audit leftovers of C364 and the retry-during-stop test; no behaviour change)
+      **Why.** Four tests proved a negative by sleeping: "two disconnects do not interleave" (500 ms, in
+      the RTMP, SRT and WHIP race tests) and the SRT silent-server test (2.5 s). On a loaded machine a late
+      event passes them. "a retry that arrives during a stop does not start" could not see the
+      `gate.stopping()` guard in `reConnect`, because the stop had already cancelled the retry scope.
+      **What changed.** Each of the three clients has `internal var teardownTrace`, told `WAITING` as a
+      teardown asks for `teardownLock` and `ACQUIRED` once it holds it (`TeardownTrace`, common), and
+      `internal val retryLaunches`, counting the retry jobs `reConnect` started. `SrtClient` has `internal
+      var serverPacketTick`, called at the top of each pass of the connected read loop. Nothing in the
+      library reads them.
+      **Tests.** The interleave tests assert the order of the trace (the second teardown asks, the first
+      is let go, then the second acquires). The silent-server test waits for three passes of the read
+      loop on the moved clock. The retry tests assert no retry job was started. RTMP (77) and SRT (114)
+      tests pass on the Mac. `WhipConnectStopRaceTest` fails 16 of 17 on the Mac at this branch and at
+      `df0cea929` alike: its fake ingest listens on the LAN address and the client's offer gets "Broken
+      pipe" there, with or without the Bash sandbox; the WHIP seams are compile-checked only.
+      Marker: `git grep -n "GPX R85"`.
 
 ## Correction to R14's scope
 

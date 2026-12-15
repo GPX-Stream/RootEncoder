@@ -43,6 +43,14 @@ internal const val HANDSHAKE_RETRANSMIT_CAP_MS = 2_000L
 internal fun socketTimeoutMsFor(latencyMs: Int): Long = latencyMs.coerceAtLeast(0) + 1_000L
 
 /**
+ * GPX R84 — R8's handshake schedule, the one copy: the gap before the next knock, given the gap
+ * before the last one. The first gap is [HANDSHAKE_RETRANSMIT_MS]; each later one doubles, up to
+ * [HANDSHAKE_RETRANSMIT_CAP_MS]. `SrtClient.pollHandshake` sends by it and [firstCappedKnockMs]
+ * walks it, so the budget floor follows any change to the schedule.
+ */
+internal fun nextKnockGapMs(lastGapMs: Long): Long = (lastGapMs * 2).coerceAtMost(HANDSHAKE_RETRANSMIT_CAP_MS)
+
+/**
  * GPX R48 — when R8's handshake schedule sends its first knock after a full capped gap:
  * knocks go out at 0, 250, 750, 1750 and 3750 ms, so this is 3750. That knock is the one R8 exists
  * for, the one a server holding a prior session answers after a quiet spell.
@@ -53,7 +61,7 @@ internal fun firstCappedKnockMs(): Long {
   while (true) {
     at += gap
     if (gap >= HANDSHAKE_RETRANSMIT_CAP_MS) return at
-    gap = (gap * 2).coerceAtMost(HANDSHAKE_RETRANSMIT_CAP_MS)
+    gap = nextKnockGapMs(gap) // GPX R84
   }
 }
 

@@ -338,4 +338,21 @@ record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-ver
 is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 
 **R80 (gpxstream-app #1026): the encoder restart limit counts from the first fault of its window.** The
-record, with its limit and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+record, with its limit, tests and bench result (2026-12-10, forced stream-encoder crashes over WHIP), is in
+`.claude/gpx-reapply-plan-2.8.0.md`.
+
+**R81 (gpxstream-app #1026): a connect answer says which connect it is for.** The record, with its tests,
+is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R82 (gpxstream-app #1026): a camera report says which open it is for, and only a camera that opened is
+marked running.** The record, with its limit and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not
+bench-verified.
+
+**R83 (gpxstream-app #1026): a released stream refuses every start, and a stop on it does not prepare its
+encoders again.** The record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R84 (gpxstream-app #1026): the SRT handshake schedule has one copy.** No behaviour change. The record is
+in `.claude/gpx-reapply-plan-2.8.0.md`.
+
+**R85 (gpxstream-app #1026): test seams for the teardown lock, the SRT read loop and retry launches.** No
+behaviour change. The record, with the WHIP test limit on the Mac, is in `.claude/gpx-reapply-plan-2.8.0.md`.
