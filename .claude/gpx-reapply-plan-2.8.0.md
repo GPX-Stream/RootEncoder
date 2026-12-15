@@ -1781,6 +1781,27 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       bench-verified.
       Marker: `git grep -n "GPX R81"`.
 
+- [x] R82 — a camera report says which open it is for, and a refused or overtaken open does not mark the
+      camera running (gpxstream-app #1026, audit causes C9 and C53; Andy's standing grant of 2026-12-14)
+      **Why.** `openCameraId` set `isRunning` after its wait however the wait ended: an error, a disconnect
+      or an open a close had overtaken all left it true with no camera open. `StreamBase` skips starting the
+      video source while that flag is true, so a stop that landed inside an open could leave the next start
+      with no camera picture. Separately, the app stamps each camera report with the ask of its last open,
+      so a report for an earlier open delivered after the next one began carried the new ask. Found by the
+      app's pre-beta audit by reading; not seen on a device.
+      **What changed.** `CameraOpenTag` (a `CallbackTag`, R81) is read on the calling thread in
+      `openCameraId` and set around every `CameraCallbacks` call that open causes, the capture session's
+      callbacks and a reopen they start included. `isRunning` is set only when this open's own `onOpened`
+      resolved the wait and the open is still current, checked and set under the lock `closeCamera` moves
+      the generation under; it is set before the characteristics read, which can throw after a real open.
+      With no camera open, nothing after the wait runs (no `onCameraChanged`).
+      **Limit.** An open whose capture session fails at once still reports "opened" after the failure (the
+      audit's order 1 in `pass2-seam-camera-fork-2`); both reports carry the same tag.
+      **Tests.** `Camera2ApiManagerOpenTest` (`:encoder` gains mockito-kotlin for tests): a good open, an
+      error, a disconnect, an open a close overtook, and a report held past the next open's start. All five
+      fail on the code before R82. Not bench-verified.
+      Marker: `git grep -n "GPX R82"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

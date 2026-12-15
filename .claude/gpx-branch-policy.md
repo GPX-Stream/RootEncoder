@@ -343,3 +343,7 @@ record, with its limit, tests and bench result (2026-12-10, forced stream-encode
 
 **R81 (gpxstream-app #1026): a connect answer says which connect it is for.** The record, with its tests,
 is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R82 (gpxstream-app #1026): a camera report says which open it is for, and only a camera that opened is
+marked running.** The record, with its limit and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not
+bench-verified.

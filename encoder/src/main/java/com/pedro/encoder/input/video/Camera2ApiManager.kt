@@ -51,6 +51,7 @@ import com.pedro.encoder.input.video.facedetector.mapCamera2Faces
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
@@ -131,6 +132,9 @@ class Camera2ApiManager(context: Context) {
      */
     private val openGeneration = AtomicLong(0)
 
+    /** GPX R82 — orders an open's check-and-set of [isRunning] against [closeCamera]'s generation move. */
+    private val runningLock = Any()
+
     /**
      * GPX R23 — how long [openCameraId] waits for the framework to resolve an open. The open
      * callback was measured at 13-19 ms on every input of a PDT-FP1 — HDMI capture card, USB
@@ -203,7 +207,8 @@ class Camera2ApiManager(context: Context) {
     }
 
     // GPX R38 — the camera id travels with the callbacks so a listener can tell which camera reported.
-    private fun startPreview(cameraDevice: CameraDevice, handler: Handler, generation: Long, cameraId: String) {
+    // GPX R82 — so does the open's tag, set around the session callbacks that run later.
+    private fun startPreview(cameraDevice: CameraDevice, handler: Handler, generation: Long, cameraId: String, tag: Any?) {
         try {
             val surface = surfaceEncoder ?: run {
                 cameraCallbacks?.onCameraError(cameraId, "You need prepare camera before open it")
@@ -217,6 +222,7 @@ class Camera2ApiManager(context: Context) {
                 cameraDevice,
                 listSurfaces,
                 generation,
+                tag,
                 onConfigured = {
                     cameraCaptureSession = it
                     try {
@@ -1045,6 +1051,10 @@ class Camera2ApiManager(context: Context) {
             // the following open then returned immediately with nothing open.
             val generation = openGeneration.incrementAndGet()
             val resolved = CountDownLatch(1)
+            // GPX R82 — the caller's open tag, set around every report this open makes, and whether
+            // this open's own onOpened resolved the wait (an error, a disconnect or a discard also do).
+            val tag = CameraOpenTag.current()
+            val openedHere = AtomicBoolean(false)
             val cameraHandlerThread = HandlerThread("$TAG Id = $cameraId")
             cameraHandlerThread.start()
             val handler = Handler(cameraHandlerThread.looper)
@@ -1073,9 +1083,12 @@ class Camera2ApiManager(context: Context) {
                             return
                         }
                         this@Camera2ApiManager.cameraDevice = cameraDevice
-                        startPreview(cameraDevice, handler, generation, cameraId)
-                        resolved.countDown()
-                        cameraCallbacks?.onCameraOpened(cameraId)
+                        CameraOpenTag.withTag(tag) {
+                            startPreview(cameraDevice, handler, generation, cameraId, tag)
+                            openedHere.set(true)
+                            resolved.countDown()
+                            cameraCallbacks?.onCameraOpened(cameraId)
+                        }
                         Log.i(TAG, "Camera opened")
                     }
 
@@ -1093,7 +1106,7 @@ class Camera2ApiManager(context: Context) {
                             Log.i(TAG, "An abandoned attempt disconnected; not reported")
                             return
                         }
-                        cameraCallbacks?.onCameraDisconnected(cameraId)
+                        CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraDisconnected(cameraId) } // GPX R82
                         Log.i(TAG, "Camera disconnected")
                     }
 
@@ -1105,7 +1118,7 @@ class Camera2ApiManager(context: Context) {
                             Log.i(TAG, "An abandoned attempt failed: $i; not reported")
                             return
                         }
-                        cameraCallbacks?.onCameraError(cameraId, "Open camera failed: $i")
+                        CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraError(cameraId, "Open camera failed: $i") } // GPX R82
                         Log.e(TAG, "Open failed: $i")
                     }
 
@@ -1137,17 +1150,26 @@ class Camera2ApiManager(context: Context) {
                     // with nothing able to release it. A thread parked this way costs one stack
                     // and ends when the framework finally answers.
                     openGeneration.incrementAndGet()
-                    cameraCallbacks?.onCameraError(cameraId, "Camera $cameraId $abandonReason")
+                    CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraError(cameraId, "Camera $cameraId $abandonReason") } // GPX R82
                     Log.e(TAG, "Camera $cameraId $abandonReason; open abandoned")
                     return
                 }
+                // GPX R82 — the flag says a camera runs only when this open's own onOpened resolved the
+                // wait and no close or later open has moved past it. An error or a disconnect also
+                // resolves the wait, and was reported; an open a close overtook was discarded. In those
+                // cases there is no open camera, and nothing more to report. Checked and set under the
+                // lock closeCamera moves the generation under, so a close cannot land in between and
+                // be undone. Set before the characteristics read, which can throw after a real open.
+                val opened = synchronized(runningLock) {
+                    (openedHere.get() && openGeneration.get() == generation).also { if (it) isRunning = true }
+                }
+                if (!opened) return
                 val cameraCharacteristics = cameraManager.getCameraCharacteristics(cameraId)
-                isRunning = true
                 val facing = cameraCharacteristics.secureGet(CameraCharacteristics.LENS_FACING) ?: return
                 this.facing = if (CameraMetadata.LENS_FACING_FRONT == facing) Facing.FRONT else Facing.BACK
-                cameraCallbacks?.onCameraChanged(this.facing)
+                CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraChanged(this.facing) } // GPX R82
             } catch (e: Exception) {
-                cameraCallbacks?.onCameraError(cameraId, "Open camera $cameraId failed")
+                CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraError(cameraId, "Open camera $cameraId failed") } // GPX R82
                 Log.e(TAG, "Error", e)
             }
         } else {
@@ -1256,7 +1278,8 @@ class Camera2ApiManager(context: Context) {
         // GPX R23 — abandons any open still in flight before tearing the current one down. A close
         // asks for no camera to be held, so an open that resolves after this point must discard
         // itself rather than assign cameraDevice and start a preview over a closed camera.
-        openGeneration.incrementAndGet()
+        // GPX R82 — under the lock an open sets the running flag under, so that open sees the move.
+        synchronized(runningLock) { openGeneration.incrementAndGet() }
         isExposureLockEnabled = false
         isWhiteBalanceLockEnabled = false
         isLanternEnabled = false
@@ -1359,6 +1382,7 @@ class Camera2ApiManager(context: Context) {
         cameraDevice: CameraDevice,
         surfaces: List<Surface>,
         generation: Long,
+        tag: Any?,
         onConfigured: (CameraCaptureSession) -> Unit,
         onConfiguredFailed: (CameraCaptureSession) -> Unit,
         handler: Handler?
@@ -1377,7 +1401,8 @@ class Camera2ApiManager(context: Context) {
                     closeStaleSession(cameraCaptureSession, "Capture session configured after the attempt was abandoned")
                     return
                 }
-                onConfigured(cameraCaptureSession)
+                // GPX R82 — this session's reports, and a reopen it starts, carry its open's tag
+                CameraOpenTag.withTag(tag) { onConfigured(cameraCaptureSession) }
             }
 
             override fun onConfigureFailed(cameraCaptureSession: CameraCaptureSession) {
@@ -1386,7 +1411,7 @@ class Camera2ApiManager(context: Context) {
                     closeStaleSession(cameraCaptureSession, "Capture session configuration failed after the attempt was abandoned")
                     return
                 }
-                onConfiguredFailed(cameraCaptureSession)
+                CameraOpenTag.withTag(tag) { onConfiguredFailed(cameraCaptureSession) } // GPX R82
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

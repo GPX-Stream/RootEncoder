@@ -41,6 +41,7 @@ afterEvaluate {
 dependencies {
   implementation(libs.kotlinx.coroutines.android)
   testImplementation(libs.junit)
+  testImplementation(libs.mockito.kotlin) // GPX R82 — the camera open tests mock the camera service
   api(libs.androidx.annotation)
   api(project(":common"))
 }
