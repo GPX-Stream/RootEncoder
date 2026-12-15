@@ -347,3 +347,6 @@ is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
 **R82 (gpxstream-app #1026): a camera report says which open it is for, and only a camera that opened is
 marked running.** The record, with its limit and tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not
 bench-verified.
+
+**R83 (gpxstream-app #1026): a released stream refuses every start, and a stop on it does not prepare its
+encoders again.** The record, with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.

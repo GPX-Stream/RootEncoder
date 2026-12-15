@@ -1802,6 +1802,24 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       fail on the code before R82. Not bench-verified.
       Marker: `git grep -n "GPX R82"`.
 
+- [x] R83 — a released stream refuses every start, and a stop on it does not prepare its encoders again
+      (gpxstream-app #1026, audit causes C50 and C52; Andy's standing grant of 2026-12-14)
+      **Why.** `StreamBase` kept no released flag. gpxstream-app reads its engine on one thread and starts a
+      recording on another; when a rebuild released the engine in between, `startRecord` opened a file,
+      started the graphics, the microphone and the video source the app shares between engines, failed on
+      the released encoders ("not prepared yet"), and its cleanup stopped that shared video source under
+      the engine that replaced this one. A stop on a released engine prepared its encoders again, which
+      allocates codecs nothing will use. Found by the app's pre-beta audit by reading.
+      **What changed.** `release()` sets `released` first. `startStream`, `startRecord` (before the
+      controller opens a file), `startPreview` and `warmSources` throw `StreamReleasedException` (an
+      `IllegalStateException`) while it is set, and `startSources` checks it again under `lifecycleLock`,
+      so a release that begins after a start's own check still starts nothing. `stopStream` and
+      `stopRecord` still stop the transport and the recording, then skip `stopSources`/`prepareEncoders`
+      and return false. `prepareVideo` clears the flag: preparing again is how a caller reuses an instance.
+      **Tests.** `StreamBaseReleasedTest`: five of six fail on the code before R83 (the sixth pins the
+      ordinary stop's re-prepare). `StreamBaseAudioOffStartTest` still passes. Not bench-verified.
+      Marker: `git grep -n "GPX R83"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
