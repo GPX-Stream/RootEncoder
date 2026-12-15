@@ -30,7 +30,7 @@ class ConnectGate {
   private var stops = 0
   private var hasDeferred = false
   private var deferredUrl: String? = null
-  private var deferredTag: Any? = null
+  private var deferredTag: Any? = null // GPX R81
 
   inline fun <T> locked(block: () -> T): T = synchronized(lock) { block() }
 
@@ -45,7 +45,7 @@ class ConnectGate {
     generation++
     hasDeferred = false
     deferredUrl = null
-    deferredTag = null
+    deferredTag = null // GPX R81
   }
 
   /** A teardown that is not a user stop (a retry's) starts: connect jobs of the old generation go stale. */
@@ -65,7 +65,7 @@ class ConnectGate {
    * with its url and tag inside the monitor, so a `connect()` arriving at this moment cannot get in
    * between.
    */
-  fun endStop(startDeferred: (String?, Any?) -> Unit) = synchronized(lock) {
+  fun endStop(startDeferred: (String?, Any?) -> Unit) = synchronized(lock) { // GPX R81 — the tag travels too
     if (stops > 0) stops--
     if (stops == 0 && hasDeferred) {
       val url = deferredUrl

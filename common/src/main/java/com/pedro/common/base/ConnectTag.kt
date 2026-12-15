@@ -11,8 +11,10 @@ package com.pedro.common.base
  * next one started.
  *
  * A retry (`connect(url, isRetry = true)`, `reConnect`) keeps the tag of the connect it retries.
- * `onDisconnect` is not tagged: it answers a stop, not a connect. The RTMP, SRT and WHIP clients
- * carry tags; RTSP and UDP do not, and their callbacks read null.
+ * `onDisconnect` is not tagged: it answers a stop, not a connect. `onNewBitrate` and
+ * `onStreamingStats` are posted to the main looper by `BitrateManager` and `StreamingStatsMonitor`
+ * and read null: they are measurements, not answers. The RTMP, SRT and WHIP clients carry tags; RTSP
+ * and UDP do not, and their callbacks read null.
  *
  * Fork plan entry: R81.
  */

@@ -113,6 +113,8 @@ class Camera2ApiManager(context: Context) {
         private set
     var isWhiteBalanceLockEnabled: Boolean = false
         private set
+    // GPX R82 — volatile: read on the caller's thread, written by an open and a close on others.
+    @Volatile
     var isRunning: Boolean = false
         private set
     private var fps = 30
@@ -1071,7 +1073,13 @@ class Camera2ApiManager(context: Context) {
                 try {
                     cameraManager.openCamera(cameraId, object: CameraDevice.StateCallback() {
                     override fun onOpened(cameraDevice: CameraDevice) {
-                        if (openGeneration.get() != generation) {
+                        // GPX R82 — the generation check and the device assignment are one step against
+                        // closeCamera's generation move, so a close cannot land between them and leave
+                        // a device assigned that nothing closes.
+                        val current = synchronized(runningLock) {
+                            (openGeneration.get() == generation).also { if (it) this@Camera2ApiManager.cameraDevice = cameraDevice }
+                        }
+                        if (!current) {
                             // GPX R23 — given up on, and now open regardless. Closing it here
                             // rather than leaving that to the caller is the point of the
                             // generation: by now the manager's own field may hold a later,
@@ -1082,8 +1090,7 @@ class Camera2ApiManager(context: Context) {
                             Log.i(TAG, "Camera opened after the attempt was abandoned; discarded")
                             return
                         }
-                        this@Camera2ApiManager.cameraDevice = cameraDevice
-                        CameraOpenTag.withTag(tag) {
+                        CameraOpenTag.withTag(tag) { // GPX R82
                             startPreview(cameraDevice, handler, generation, cameraId, tag)
                             openedHere.set(true)
                             resolved.countDown()
@@ -1278,16 +1285,19 @@ class Camera2ApiManager(context: Context) {
         // GPX R23 — abandons any open still in flight before tearing the current one down. A close
         // asks for no camera to be held, so an open that resolves after this point must discard
         // itself rather than assign cameraDevice and start a preview over a closed camera.
-        // GPX R82 — under the lock an open sets the running flag under, so that open sees the move.
-        synchronized(runningLock) { openGeneration.incrementAndGet() }
+        // GPX R82 — under the lock an open assigns its device and sets the running flag under, so that
+        // open sees the move, and the device taken here is the one to close.
+        val device = synchronized(runningLock) {
+            openGeneration.incrementAndGet()
+            cameraDevice.also { cameraDevice = null }
+        }
         isExposureLockEnabled = false
         isWhiteBalanceLockEnabled = false
         isLanternEnabled = false
         zoomLevel = 1.0f
         cameraCaptureSession?.close()
         cameraCaptureSession = null
-        cameraDevice?.close()
-        cameraDevice = null
+        device?.close() // GPX R82
         if (resetSurface) {
             surfaceEncoder?.release()
             surfaceEncoder = null
@@ -1382,7 +1392,7 @@ class Camera2ApiManager(context: Context) {
         cameraDevice: CameraDevice,
         surfaces: List<Surface>,
         generation: Long,
-        tag: Any?,
+        tag: Any?, // GPX R82 — the open's tag, set around the session callbacks
         onConfigured: (CameraCaptureSession) -> Unit,
         onConfiguredFailed: (CameraCaptureSession) -> Unit,
         handler: Handler?

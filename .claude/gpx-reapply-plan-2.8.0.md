@@ -1774,11 +1774,13 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       and `endStop` carry it), and launch the connect job with the tag's element, so every callback the
       job and its children make reads that tag on whatever thread it runs. `BaseSender.start` launches the
       send loop with the tag it was started under, so "Error send packet" carries it too. A retry keeps the
-      tag of the connect it retries. `onDisconnect` is not tagged; RTSP and UDP carry no tag.
+      tag of the connect it retries. `onDisconnect` is not tagged; neither are `onNewBitrate` and
+      `onStreamingStats`, which `BitrateManager` and `StreamingStatsMonitor` post to the main looper
+      (measurements, not answers). RTSP and UDP carry no tag.
       **Tests.** `ConnectTagTest` (common): the tag's scope, a throw, the element across threads, the
       gate's deferred tag, and the send loop's failure. `SrtConnectTagTest`: a tagged connect's answers, an
-      answer held past the next connect's start keeping its own tag, and a deferred connect's tag. Not
-      bench-verified.
+      answer held past the next connect's start keeping its own tag, a deferred connect's tag, and a retry
+      keeping its connect's tag. Not bench-verified.
       Marker: `git grep -n "GPX R81"`.
 
 - [x] R82 — a camera report says which open it is for, and a refused or overtaken open does not mark the
@@ -1792,9 +1794,12 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **What changed.** `CameraOpenTag` (a `CallbackTag`, R81) is read on the calling thread in
       `openCameraId` and set around every `CameraCallbacks` call that open causes, the capture session's
       callbacks and a reopen they start included. `isRunning` is set only when this open's own `onOpened`
-      resolved the wait and the open is still current, checked and set under the lock `closeCamera` moves
-      the generation under; it is set before the characteristics read, which can throw after a real open.
-      With no camera open, nothing after the wait runs (no `onCameraChanged`).
+      resolved the wait and the open is still current, checked and set under `runningLock`, the lock
+      `closeCamera` moves the generation under; it is set before the characteristics read, which can throw
+      after a real open. With no camera open, nothing after the wait runs (no `onCameraChanged`).
+      `onOpened`'s generation check and its device assignment are one step under the same lock, and
+      `closeCamera` takes the device to close under it, so a close cannot land between them and leave a
+      device assigned that nothing closes. `isRunning` is volatile.
       **Limit.** An open whose capture session fails at once still reports "opened" after the failure (the
       audit's order 1 in `pass2-seam-camera-fork-2`); both reports carry the same tag.
       **Tests.** `Camera2ApiManagerOpenTest` (`:encoder` gains mockito-kotlin for tests): a good open, an
@@ -1810,14 +1815,23 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       the released encoders ("not prepared yet"), and its cleanup stopped that shared video source under
       the engine that replaced this one. A stop on a released engine prepared its encoders again, which
       allocates codecs nothing will use. Found by the app's pre-beta audit by reading.
-      **What changed.** `release()` sets `released` first. `startStream`, `startRecord` (before the
-      controller opens a file), `startPreview` and `warmSources` throw `StreamReleasedException` (an
-      `IllegalStateException`) while it is set, and `startSources` checks it again under `lifecycleLock`,
-      so a release that begins after a start's own check still starts nothing. `stopStream` and
-      `stopRecord` still stop the transport and the recording, then skip `stopSources`/`prepareEncoders`
-      and return false. `prepareVideo` clears the flag: preparing again is how a caller reuses an instance.
-      **Tests.** `StreamBaseReleasedTest`: five of six fail on the code before R83 (the sixth pins the
-      ordinary stop's re-prepare). `StreamBaseAudioOffStartTest` still passes. Not bench-verified.
+      **What changed.** `release()` sets `released` first, under `videoSourceStartLock`. `startStream`,
+      `startRecord` (before the controller opens a file), `startPreview` and `warmSources` throw
+      `StreamReleasedException` (an `IllegalStateException`) while it is set. `startSources` checks it again
+      under `lifecycleLock` and `startVideoSourceIfNeeded` under `videoSourceStartLock`, so a release that
+      begins after a start's own check still starts nothing; a preview or warm start refused there stops
+      the graphics it started unless a stream or recording holds them. `release()`'s final block stops the
+      video source and the graphics whatever `isOnPreview` says. The `autoHandle` surface callback starts
+      no preview on a released instance. `stopStream` and `stopRecord` still stop the transport and the
+      recording, then skip `stopSources`/`prepareEncoders` and return false. `prepareVideo` clears the flag
+      once its own checks pass: preparing again is how a caller reuses an instance.
+      **Limit.** A start a release overtook undoes what it did but not all of it: a stream start's
+      transport was connected and stopped (one more `onDisconnect`), and a file a record start's controller
+      opened can remain. The encoder resets and the scoped re-prepares are not refused; gpxstream-app never
+      calls them on a released engine.
+      **Tests.** `StreamBaseReleasedTest`: five of the first six fail on the code before R83 (the sixth pins
+      the ordinary stop's re-prepare); a seventh shows a preview start a release overtook stops its graphics.
+      `StreamBaseAudioOffStartTest` still passes. Not bench-verified.
       Marker: `git grep -n "GPX R83"`.
 
 - [x] R84 — the SRT handshake schedule has one copy (gpxstream-app #1026, audit leftover of C343; no

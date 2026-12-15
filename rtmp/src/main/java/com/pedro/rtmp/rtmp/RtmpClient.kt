@@ -102,6 +102,7 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
    * so a test can show a second teardown waits for the first without waiting on time;
    * [retryLaunches] counts the retry jobs [reConnect] started. Nothing in the library reads them.
    */
+  @Volatile
   internal var teardownTrace: ((TeardownTrace) -> Unit)? = null
   internal val retryLaunches = java.util.concurrent.atomic.AtomicInteger(0)
   private val commandsManager = CommandsManagerImp()
@@ -294,7 +295,7 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
   }
 
   // Called with the gate's monitor held, so the stopping check, `isStreaming` and the launch are one step.
-  private fun connectLocked(url: String?, isRetry: Boolean, tag: Any?) {
+  private fun connectLocked(url: String?, isRetry: Boolean, tag: Any?) { // GPX R81 — tag: the connect tag
     if (!isRetry) doingRetry = true
     if (!isStreaming || isRetry) {
       isStreaming = true
@@ -696,7 +697,7 @@ class RtmpClient(private val connectChecker: ConnectChecker) {
               isStreaming = false
               if (!scopeRetry.isActive) scopeRetry = CoroutineScope(Dispatchers.IO)
               if (!scopePing.isActive) scopePing = CoroutineScope(Dispatchers.IO)
-              gate.endStop { url, tag -> connectLocked(url, false, tag) }
+              gate.endStop { url, tag -> connectLocked(url, false, tag) } // GPX R81
             }
           }
         }

@@ -213,4 +213,25 @@ class SrtConnectTagTest {
       stopAndWait(client, checker)
     }
   }
+
+  @Test
+  fun `a retry keeps the tag of the connect it retries`() {
+    val checker = TagChecker()
+    val client = SrtClient(checker)
+    try {
+      ConnectTag.withTag("A") { client.connect(server!!.url) }
+      waitUntil("connect A streaming") { running(client) }
+
+      // A retry started outside any tag, as a retry policy's own thread would.
+      client.reConnect(50)
+      waitUntil("the retry connected") { checker.answers.count { it.first == "success" } == 2 }
+
+      assertEquals(
+        listOf<Pair<String, Any?>>("started" to "A", "success" to "A", "started" to "A", "success" to "A"),
+        checker.answers.toList(),
+      )
+    } finally {
+      stopAndWait(client, checker)
+    }
+  }
 }

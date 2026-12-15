@@ -177,4 +177,21 @@ class StreamBaseReleasedTest {
     assertTrue(stream.stopRecord())
     assertEquals(before + 1, video.prepares)
   }
+
+  @Test
+  fun `a preview start a release overtook does not start the camera and stops the graphics it started`() {
+    val stream = newStream()
+    val gl = mock<GlStreamInterface>()
+    stream.set("glInterface", gl)
+    // The release begins while the preview start is starting the graphics, before the camera.
+    whenever(gl.start()).doAnswer { stream.set("released", true) }
+    val valid = mock<Surface> { on { isValid } doAnswer { true } }
+
+    refusal { stream.startPreview(valid, 10, 10) }
+
+    verify(videoSource, never()).start(any())
+    verify(gl).stop()
+    assertFalse(stream.isOnPreview)
+  }
 }
+
