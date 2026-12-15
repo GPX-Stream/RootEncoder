@@ -91,7 +91,10 @@ class SrtConnectTagTest {
       answers += "failed" to ConnectTag.current()
     }
 
+    val disconnects = java.util.concurrent.atomic.AtomicInteger(0)
+
     override fun onDisconnect() {
+      disconnects.incrementAndGet()
       if (holdDisconnect) {
         holdDisconnect = false
         disconnectEntered.countDown()
@@ -137,6 +140,14 @@ class SrtConnectTagTest {
 
   private fun stopLeakedSender(client: SrtClient) = runBlocking { senderOf(client).stop() }
 
+  /** Stops the client and waits for the stop to report, so nothing reaches the main dispatcher after the test. */
+  private fun stopAndWait(client: SrtClient, checker: TagChecker) {
+    val before = checker.disconnects.get()
+    client.disconnect()
+    waitUntil("the closing stop finished") { checker.disconnects.get() > before }
+    stopLeakedSender(client)
+  }
+
   @Test
   fun `a tagged connect's answers carry its tag and the caller's thread is left as it was`() {
     val checker = TagChecker()
@@ -147,8 +158,7 @@ class SrtConnectTagTest {
       waitUntil("streaming") { running(client) }
       assertEquals(listOf<Pair<String, Any?>>("started" to "A", "success" to "A"), checker.answers.toList())
     } finally {
-      client.disconnect()
-      stopLeakedSender(client)
+      stopAndWait(client, checker)
     }
   }
 
@@ -175,8 +185,7 @@ class SrtConnectTagTest {
       )
     } finally {
       checker.releaseFirstSuccess.countDown()
-      client.disconnect()
-      stopLeakedSender(client)
+      stopAndWait(client, checker)
     }
   }
 
@@ -201,8 +210,7 @@ class SrtConnectTagTest {
       )
     } finally {
       checker.releaseDisconnect.countDown()
-      client.disconnect()
-      stopLeakedSender(client)
+      stopAndWait(client, checker)
     }
   }
 }
