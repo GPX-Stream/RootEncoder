@@ -1755,7 +1755,11 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       within 30 seconds of the first is a give-up" passes on both. "the first fault opens the window even
       when the clock reads under 30 seconds" fails without the `resetAttempts == 0` check. `gradlew clean assembleDebug test
       --continue` on the Mac passed before that last test was added: 582 debug unit tests, 0 failures, 0 skipped. The `:library`
-      tests passed with it. Not bench-verified.
+      tests passed with it. **Bench, 2026-12-10, on the PDT** at the app pin `df0cea929` (WHIP, HDMI input,
+      recording on, forced stream-encoder crash): 4 crashes about 12 s apart were each restarted; 4 crashes about
+      3 s apart ended in a give-up on the fourth, and the app rebuilt the encoder. Not run: a record-encoder crash,
+      SRT and RTMP, a real codec crash, the picture at a receiver. The record is change 39 in gpxstream-app's
+      `docs/runbooks/rootencoder-fork.md`.
       Marker: `git grep -n "GPX R80"`.
 
 ## Correction to R14's scope
