@@ -71,17 +71,23 @@ class UdpSender(
     psiManager.updateService(service)
   }
 
+  // GPX R87 — setVideoInfo can run on the codec's callback thread, where a throw ends the process. An
+  // incomplete set is dropped and the previous packet stays.
+  private fun dropVideoInfo(codec: String) {
+    Log.e(TAG, "setVideoInfo: dropping an incomplete $codec parameter set")
+  }
+
   override fun setVideoInfo(sps: ByteBuffer, pps: ByteBuffer?, vps: ByteBuffer?) {
     videoPacket = when (commandManager.videoCodec) {
       VideoCodec.H264 -> {
-        if (pps == null) throw IllegalArgumentException("pps can't be null with h264")
+        if (pps == null) return dropVideoInfo("h264")
         (videoPacket as? H264Packet ?: H264Packet(limitSize, psiManager)).apply {
           setLimitSize(limitSize)
           sendVideoInfo(sps, pps)
         }
       }
       VideoCodec.H265 -> {
-        if (vps == null || pps == null) throw IllegalArgumentException("pps or vps can't be null with h265")
+        if (vps == null || pps == null) return dropVideoInfo("h265")
         (videoPacket as? H265Packet ?: H265Packet(limitSize, psiManager)).apply {
           setLimitSize(limitSize)
           sendVideoInfo(sps, pps, vps)

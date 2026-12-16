@@ -500,9 +500,8 @@ public abstract class BaseEncoder implements EncoderCallback {
       public void onInputBufferAvailable(@NonNull MediaCodec mediaCodec, int inBufferIndex) {
         try {
           inputAvailable(mediaCodec, inBufferIndex);
-        } catch (IllegalStateException e) {
-          Log.i(TAG, "Encoding error", e);
-          reloadCodec(mediaCodec, e);
+        } catch (RuntimeException e) {
+          onCallbackThrew(mediaCodec, e);
         }
       }
 
@@ -511,9 +510,8 @@ public abstract class BaseEncoder implements EncoderCallback {
           @NonNull MediaCodec.BufferInfo bufferInfo) {
         try {
           outputAvailable(mediaCodec, outBufferIndex, bufferInfo);
-        } catch (IllegalStateException e) {
-          Log.i(TAG, "Encoding error", e);
-          reloadCodec(mediaCodec, e);
+        } catch (RuntimeException e) {
+          onCallbackThrew(mediaCodec, e);
         }
       }
 
@@ -531,9 +529,23 @@ public abstract class BaseEncoder implements EncoderCallback {
       @Override
       public void onOutputFormatChanged(@NonNull MediaCodec mediaCodec,
           @NonNull MediaFormat mediaFormat) {
-        formatChanged(mediaCodec, mediaFormat);
+        try {
+          formatChanged(mediaCodec, mediaFormat);
+        } catch (RuntimeException e) {
+          onCallbackThrew(mediaCodec, e);
+        }
       }
     };
+  }
+
+  /**
+   * GPX R87 — a throw that leaves a codec callback ends the process, so each one is caught here and
+   * goes the way of a codec crash: a restart, or a stop when the tries are spent.
+   */
+  private void onCallbackThrew(MediaCodec faultedCodec, RuntimeException e) {
+    Log.e(TAG, "Encoding error", e);
+    reloadCodec(faultedCodec,
+        e instanceof IllegalStateException ? (IllegalStateException) e : new IllegalStateException(e));
   }
 
   private void processG711() {

@@ -1890,6 +1890,20 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       calls `stopStream` on a streaming engine.
       Marker: `git grep -n "GPX R86"`.
 
+- [x] R87 — a throw on the video codec's callback thread does not end the process (gpxstream-app #1026, audit
+      cause C4; Andy's standing grant of 2026-12-14)
+      **Why.** The format callback had no catch and the two buffer callbacks caught `IllegalStateException`,
+      so any other throw ended the app. Two throws were read on that thread: `sendSPSandPPS` on an H265
+      `csd-0` it cannot parse, and the SRT and UDP senders on an incomplete parameter set. `WhipSender` threw
+      the same way, from the WHIP connect coroutine.
+      **What changed.** `BaseEncoder`'s input, output and format callbacks catch `RuntimeException` and give it
+      to the codec-crash recovery (R69). `sendSPSandPPS` returns false for an H265 list that is not three sets,
+      so `checkBuffer` extracts them from a frame. `SrtSender`, `UdpSender` and `WhipSender` drop an
+      incomplete set as `RtmpSender` does (R13).
+      **Tests.** `StreamBaseEncoderRecoveryTest`, `VideoEncoderCsdTest` and a `*SenderVideoInfoTest` in srt,
+      udp and whip. Not bench-verified; no input that makes a codec do this is known.
+      Marker: `git grep -n "GPX R87"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
