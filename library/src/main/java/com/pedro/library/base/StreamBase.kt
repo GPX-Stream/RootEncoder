@@ -1330,11 +1330,10 @@ abstract class StreamBase(
       try {
         streamVideoFormatListener?.invoke(mediaFormat)
       } catch (e: Exception) {
-        // This runs on the MediaCodec callback thread, and onOutputFormatChanged is the one Callback
-        // method BaseEncoder does not wrap, since onInput and onOutputBufferAvailable both catch
-        // into reloadCodec. An exception from consumer code would propagate uncaught and end the
-        // process mid-stream. Error is deliberately not caught: an unsurvivable JVM state should not
-        // be turned into a silently wedged pipeline.
+        // This runs on the MediaCodec callback thread. BaseEncoder hands a throw from a callback to the
+        // codec recovery (R87); catching it here keeps a listener fault from restarting the encoder. Error
+        // is deliberately not caught: an unsurvivable JVM state should not be turned into a silently
+        // wedged pipeline.
         Log.e("StreamBase", "streamVideoFormatListener threw; ignoring", e)
       }
       if (!differentRecordResolution) {

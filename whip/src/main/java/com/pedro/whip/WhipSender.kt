@@ -51,8 +51,8 @@ class WhipSender(
         audioPacket.setCryptoProperties(rtpProperties)
     }
 
-    // GPX R87 — setVideoInfo can run on the codec's callback thread, where a throw ends the process. An
-    // incomplete set is dropped and the previous packet stays.
+    // GPX R87 — an incomplete set is dropped and the previous packet stays, as in the other senders.
+    // WHIP's client calls setVideoInfo from its connect coroutine.
     private fun dropVideoInfo(codec: String) {
         Log.e(TAG, "setVideoInfo: dropping an incomplete $codec parameter set")
     }

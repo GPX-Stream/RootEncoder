@@ -1894,7 +1894,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       cause C4; Andy's standing grant of 2026-12-14)
       **Why.** The format callback had no catch and the two buffer callbacks caught `IllegalStateException`,
       so any other throw ended the app. Two throws were read on that thread: `sendSPSandPPS` on an H265
-      `csd-0` it cannot parse, and the SRT, UDP and WHIP senders on an incomplete parameter set.
+      `csd-0` it cannot parse, and the SRT and UDP senders on an incomplete parameter set. `WhipSender` threw
+      the same way, from the WHIP connect coroutine.
       **What changed.** `BaseEncoder`'s input, output and format callbacks catch `RuntimeException` and give it
       to the codec-crash recovery (R69). `sendSPSandPPS` returns false for an H265 list that is not three sets,
       so `checkBuffer` extracts them from a frame. `SrtSender`, `UdpSender` and `WhipSender` drop an
