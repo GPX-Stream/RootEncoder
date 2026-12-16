@@ -51,14 +51,20 @@ class WhipSender(
         audioPacket.setCryptoProperties(rtpProperties)
     }
 
+    // GPX R87 — setVideoInfo can run on the codec's callback thread, where a throw ends the process. An
+    // incomplete set is dropped and the previous packet stays.
+    private fun dropVideoInfo(codec: String) {
+        Log.e(TAG, "setVideoInfo: dropping an incomplete $codec parameter set")
+    }
+
     override fun setVideoInfo(sps: ByteBuffer, pps: ByteBuffer?, vps: ByteBuffer?) {
         videoPacket = when (commandsManager.videoCodec) {
             VideoCodec.H264 -> {
-                if (pps == null) throw IllegalArgumentException("pps can't be null with h264")
+                if (pps == null) return dropVideoInfo("h264")
                 H264Packet(commandsManager.rtpTracks.trackVideo).apply { sendVideoInfo(sps, pps) }
             }
             VideoCodec.H265 -> {
-                if (vps == null || pps == null) throw IllegalArgumentException("pps or vps can't be null with h265")
+                if (vps == null || pps == null) return dropVideoInfo("h265")
                 H265Packet(commandsManager.rtpTracks.trackVideo).apply { sendVideoInfo(sps, pps, vps) }
             }
             VideoCodec.AV1 -> Av1Packet(commandsManager.rtpTracks.trackVideo)

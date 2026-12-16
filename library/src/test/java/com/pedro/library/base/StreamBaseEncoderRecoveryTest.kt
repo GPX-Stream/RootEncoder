@@ -247,6 +247,29 @@ class StreamBaseEncoderRecoveryTest {
     assertEquals(1, held.pending.size)
   }
 
+  // GPX R87 — a throw that leaves a codec callback ends the process
+  @Test
+  fun `a throw from the format callback goes to the recovery`() {
+    newStream()
+    doThrow(IllegalArgumentException("vps")).whenever(video.value.encoder).formatChanged(any(), any())
+
+    video.value.callback().onOutputFormatChanged(video.value.codec, mock())
+    held.run()
+
+    assertEquals(1, video.value.resets)
+  }
+
+  @Test
+  fun `a throw of any runtime kind from an output callback goes to the recovery`() {
+    newStream()
+    doThrow(IllegalArgumentException("pps")).whenever(video.value.encoder).outputAvailable(any(), any(), any())
+
+    video.value.fault()
+    held.run()
+
+    assertEquals(1, video.value.resets)
+  }
+
   @Test
   fun `a stop that runs before a pending recovery wins, and a later codec is still recovered`() {
     newStream()

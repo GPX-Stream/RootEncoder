@@ -359,3 +359,6 @@ behaviour change. The record is in `.claude/gpx-reapply-plan-2.8.0.md`.
 
 **R86 (gpxstream-app #1026): a stop's `onDisconnect` carries the tag of the call that stopped it.** The record, with
 its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
+
+**R87 (gpxstream-app #1026): a throw on the video codec's callback thread does not end the process.** The record,
+with its tests, is in `.claude/gpx-reapply-plan-2.8.0.md`. Not bench-verified.
