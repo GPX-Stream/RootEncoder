@@ -9,7 +9,7 @@ import com.pedro.common.base.CallbackTag
  * calling thread and sets it around every [CameraCallbacks] call that open causes: the open's own
  * answer, its disconnect or error, the capture session's failure, and the abandon after the wait.
  * A callback for an earlier open, delivered after the next open began, still carries the earlier
- * open's tag. A reopen the manager starts itself (`reOpenCamera` from inside an open's callback)
+ * open's tag. A reopen the manager starts itself (`reOpen` from inside an open's callback)
  * keeps the tag of the open it repeats. Outside a tagged open [current] is null.
  *
  * Fork plan entry: R82.

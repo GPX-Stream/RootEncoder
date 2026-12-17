@@ -1051,9 +1051,25 @@ class Camera2ApiManager(context: Context) {
     @SuppressLint("MissingPermission")
     fun openCameraId(cameraId: String) {
         this.cameraId = cameraId
-        // GPX R88 — the prepared check and the claim are one step against closeCamera.
-        val generation = synchronized(runningLock) { if (isPrepared) openGeneration.incrementAndGet() else null }
-            ?: throw IllegalStateException("You need prepare camera before open it")
+        // GPX R88 — the prepared check, the claim and taking a device still held are one step against
+        // closeCamera and a reopen. Left in place, a held device would be assigned over and never closed.
+        val device: CameraDevice?
+        val session: CameraCaptureSession?
+        val generation: Long
+        synchronized(runningLock) {
+            if (!isPrepared) throw IllegalStateException("You need prepare camera before open it")
+            device = cameraDevice
+            cameraDevice = null
+            session = cameraCaptureSession
+            cameraCaptureSession = null
+            isRunning = false
+            generation = openGeneration.incrementAndGet()
+        }
+        if (device != null) {
+            resetControls()
+            session?.close()
+            device.close()
+        }
         openClaimed(cameraId, generation)
     }
 
@@ -1445,7 +1461,7 @@ class Camera2ApiManager(context: Context) {
                 // one's for the whole openTimeoutMs bound instead of firing within ordinary
                 // scheduler jitter — long enough to matter. Acting on it would run onConfigured,
                 // which assigns cameraCaptureSession and calls setRepeatingRequest (or, on that
-                // call throwing, reOpenCamera) against whatever camera the manager currently
+                // call throwing, reOpen) against whatever camera the manager currently
                 // holds, not the one this session was built for.
                 if (openGeneration.get() != generation) {
                     closeStaleSession(cameraCaptureSession, "Capture session configured after the attempt was abandoned")
