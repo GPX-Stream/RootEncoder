@@ -290,8 +290,9 @@ class Camera2ApiManager(context: Context) {
     }
 
     // GPX R89 — an open whose capture session cannot be built ends here: the camera is closed and no longer held
-    // or running, and the failure is the last thing the open reports. A close or a later open since has already
-    // taken the device and the flag.
+    // or running, and the failure is the last thing the open reports. One failure can arrive twice (the platform
+    // both throws from createCaptureSession and posts onConfigureFailed), and a close or a later open may already
+    // have taken the device: only the call that takes the device here reports.
     private fun failOpen(cameraDevice: CameraDevice, generation: Long, cameraId: String, verdict: OpenVerdict, error: String) {
         verdict.fail {
             val held = synchronized(runningLock) {
@@ -303,12 +304,15 @@ class Camera2ApiManager(context: Context) {
                     }
                 }
             }
-            if (held) {
-                try {
-                    cameraDevice.close()
-                } catch (closeFault: Exception) {
-                    Log.e(TAG, "failed to close the camera whose session failed", closeFault)
-                }
+            if (!held) {
+                Log.i(TAG, "A session failure of an open already failed or ended; not reported: $error")
+                return@fail
+            }
+            resetControls()
+            try {
+                cameraDevice.close()
+            } catch (closeFault: Exception) {
+                Log.e(TAG, "failed to close the camera whose session failed", closeFault)
             }
             cameraCallbacks?.onCameraError(cameraId, error)
         }
