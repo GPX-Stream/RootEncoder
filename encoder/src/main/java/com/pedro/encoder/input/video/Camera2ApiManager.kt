@@ -215,10 +215,11 @@ class Camera2ApiManager(context: Context) {
 
     // GPX R38 — the camera id travels with the callbacks so a listener can tell which camera reported.
     // GPX R82 — so does the open's tag, set around the session callbacks that run later.
-    private fun startPreview(cameraDevice: CameraDevice, handler: Handler, generation: Long, cameraId: String, tag: Any?) {
+    // GPX R89 — so does the open's verdict, which a session that cannot be built marks failed.
+    private fun startPreview(cameraDevice: CameraDevice, handler: Handler, generation: Long, cameraId: String, tag: Any?, verdict: OpenVerdict) {
         try {
             val surface = surfaceEncoder ?: run {
-                cameraCallbacks?.onCameraError(cameraId, "You need prepare camera before open it")
+                failOpen(cameraDevice, generation, cameraId, verdict, "You need prepare camera before open it")
                 return
             }
             val listSurfaces = mutableListOf<Surface>()
@@ -267,13 +268,13 @@ class Camera2ApiManager(context: Context) {
                             Log.e(TAG, "failed to close the session that failed to start", closeFault)
                         }
                         if (cameraCaptureSession === it) cameraCaptureSession = null
-                        cameraCallbacks?.onCameraError(cameraId, "Create capture session failed: " + e.message)
+                        failOpen(cameraDevice, generation, cameraId, verdict, "Create capture session failed: " + e.message)
                         Log.e(TAG, "Error", e)
                     }
                 },
                 onConfiguredFailed = {
                     it.close()
-                    cameraCallbacks?.onCameraError(cameraId, "Configuration failed")
+                    failOpen(cameraDevice, generation, cameraId, verdict, "Configuration failed")
                     Log.e(TAG, "Configuration failed")
                 },
                 handler
@@ -283,8 +284,57 @@ class Camera2ApiManager(context: Context) {
             // retry this attempt's own camera if it is still the current one.
             reOpen(cameraId, startedFor = generation)
         } catch (e: Exception) {
-            cameraCallbacks?.onCameraError(cameraId, "Create capture session failed: " + e.message)
+            failOpen(cameraDevice, generation, cameraId, verdict, "Create capture session failed: " + e.message)
             Log.e(TAG, "Error", e)
+        }
+    }
+
+    // GPX R89 — an open whose capture session cannot be built ends here: the camera is closed and no longer held
+    // or running, and the failure is the last thing the open reports. One failure can arrive twice (the platform
+    // both throws from createCaptureSession and posts onConfigureFailed), and a close or a later open may already
+    // have taken the device: only the call that takes the device here reports.
+    private fun failOpen(cameraDevice: CameraDevice, generation: Long, cameraId: String, verdict: OpenVerdict, error: String) {
+        verdict.fail {
+            val held = synchronized(runningLock) {
+                (openGeneration.get() == generation && this.cameraDevice === cameraDevice).also {
+                    if (it) {
+                        this.cameraDevice = null
+                        cameraCaptureSession = null
+                        isRunning = false
+                    }
+                }
+            }
+            if (!held) {
+                Log.i(TAG, "A session failure of an open already failed or ended; not reported: $error")
+                return@fail
+            }
+            resetControls()
+            try {
+                cameraDevice.close()
+            } catch (closeFault: Exception) {
+                Log.e(TAG, "failed to close the camera whose session failed", closeFault)
+            }
+            cameraCallbacks?.onCameraError(cameraId, error)
+        }
+    }
+
+    /**
+     * GPX R89 — whether one open's capture session has failed. The session reports on its own thread, so marking it
+     * failed with its report, and the "opened" report, take turns: "opened" is never said after the failure.
+     */
+    private class OpenVerdict {
+        @Volatile var failed = false
+            private set
+
+        @Synchronized
+        fun fail(report: () -> Unit) {
+            failed = true
+            report()
+        }
+
+        @Synchronized
+        fun unlessFailed(report: () -> Unit) {
+            if (!failed) report()
         }
     }
 
@@ -1085,6 +1135,7 @@ class Camera2ApiManager(context: Context) {
             // this open's own onOpened resolved the wait (an error, a disconnect or a discard also do).
             val tag = CameraOpenTag.current()
             val openedHere = AtomicBoolean(false)
+            val verdict = OpenVerdict() // GPX R89
             val cameraHandlerThread = HandlerThread("$TAG Id = $cameraId")
             cameraHandlerThread.start()
             val handler = Handler(cameraHandlerThread.looper)
@@ -1119,12 +1170,17 @@ class Camera2ApiManager(context: Context) {
                             return
                         }
                         CameraOpenTag.withTag(tag) { // GPX R82
-                            startPreview(cameraDevice, handler, generation, cameraId, tag)
-                            openedHere.set(true)
+                            startPreview(cameraDevice, handler, generation, cameraId, tag, verdict)
+                            // GPX R89 — not for a session that failed, nor for one startPreview replaced with a
+                            // reopen (or a close overtook): that reopen reports for itself.
+                            val opened = !verdict.failed && openGeneration.get() == generation
+                            openedHere.set(opened)
                             resolved.countDown()
-                            cameraCallbacks?.onCameraOpened(cameraId)
+                            if (opened) {
+                                verdict.unlessFailed { cameraCallbacks?.onCameraOpened(cameraId) }
+                                Log.i(TAG, "Camera opened")
+                            }
                         }
-                        Log.i(TAG, "Camera opened")
                     }
 
                     override fun onClosed(camera: CameraDevice) {
@@ -1196,7 +1252,7 @@ class Camera2ApiManager(context: Context) {
                 // lock closeCamera moves the generation under, so a close cannot land in between and
                 // be undone. Set before the characteristics read, which can throw after a real open.
                 val opened = synchronized(runningLock) {
-                    (openedHere.get() && openGeneration.get() == generation).also { if (it) isRunning = true }
+                    (openedHere.get() && !verdict.failed && openGeneration.get() == generation).also { if (it) isRunning = true }
                 }
                 if (!opened) return
                 val cameraCharacteristics = cameraManager.getCameraCharacteristics(cameraId)
