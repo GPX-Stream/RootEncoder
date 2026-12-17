@@ -87,6 +87,8 @@ class Camera2ApiManager(context: Context) {
     private var surfaceEncoder: Surface? = null
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private var cameraCaptureSession: CameraCaptureSession? = null
+    // GPX R88 — volatile: a consumer reads it without [runningLock].
+    @Volatile
     var isPrepared: Boolean = false
         private set
     private var cameraId: String = "0"
@@ -134,7 +136,10 @@ class Camera2ApiManager(context: Context) {
      */
     private val openGeneration = AtomicLong(0)
 
-    /** GPX R82 — orders an open's check-and-set of [isRunning] against [closeCamera]'s generation move. */
+    /**
+     * GPX R82 — orders an open's check-and-set of [isRunning] against [closeCamera]'s generation move.
+     * GPX R88 — a close and a reopen change the open state, and an open claims its generation, under it too.
+     */
     private val runningLock = Any()
 
     /**
@@ -242,7 +247,7 @@ class Camera2ApiManager(context: Context) {
                         // waste a hardware cycle and contend with whatever the app actually wants
                         // now, exactly the interference this generation check exists elsewhere in
                         // this file to prevent. Only retry if this attempt is still the current one.
-                        if (openGeneration.get() == generation) reOpenCamera(cameraId)
+                        reOpen(cameraId, startedFor = generation)
                     } catch (e: Exception) {
                         // GPX R36 — this session just configured successfully, then failed to
                         // start; nothing else on this path was going to close it, unlike the
@@ -276,7 +281,7 @@ class Camera2ApiManager(context: Context) {
         } catch (_: IllegalStateException) {
             // GPX R38 follow-up — same reasoning as the inner onConfigured catch above: only
             // retry this attempt's own camera if it is still the current one.
-            if (openGeneration.get() == generation) reOpenCamera(cameraId)
+            reOpen(cameraId, startedFor = generation)
         } catch (e: Exception) {
             cameraCallbacks?.onCameraError(cameraId, "Create capture session failed: " + e.message)
             Log.e(TAG, "Error", e)
@@ -1046,12 +1051,19 @@ class Camera2ApiManager(context: Context) {
     @SuppressLint("MissingPermission")
     fun openCameraId(cameraId: String) {
         this.cameraId = cameraId
-        if (isPrepared) {
+        // GPX R88 — the prepared check and the claim are one step against closeCamera.
+        val generation = synchronized(runningLock) { if (isPrepared) openGeneration.incrementAndGet() else null }
+            ?: throw IllegalStateException("You need prepare camera before open it")
+        openClaimed(cameraId, generation)
+    }
+
+    /** GPX R88 — opens [cameraId] as [generation]. A close or a later open since the claim leaves nothing to do. */
+    private fun openClaimed(cameraId: String, generation: Long) {
+        if (openGeneration.get() == generation) {
             // GPX R23 — one latch per attempt, so an abandoned open cannot hand a spare permit to
             // the next one. The shared semaphore this replaces could: a camera that opened and
             // later disconnected released twice against the one acquire its open consumed, and
             // the following open then returned immediately with nothing open.
-            val generation = openGeneration.incrementAndGet()
             val resolved = CountDownLatch(1)
             // GPX R82 — the caller's open tag, set around every report this open makes, and whether
             // this open's own onOpened resolved the wait (an error, a disconnect or a discard also do).
@@ -1179,8 +1191,6 @@ class Camera2ApiManager(context: Context) {
                 CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraError(cameraId, "Open camera $cameraId failed") } // GPX R82
                 Log.e(TAG, "Error", e)
             }
-        } else {
-            throw IllegalStateException("You need prepare camera before open it")
         }
     }
 
@@ -1199,13 +1209,31 @@ class Camera2ApiManager(context: Context) {
         }
     }
 
-    fun reOpenCamera(cameraId: String) {
-        val surface = surfaceEncoder
-        if (cameraDevice != null && surface != null) {
-            closeCamera(false)
-            prepareCamera(surface, fps)
-            openCameraId(cameraId)
+    fun reOpenCamera(cameraId: String) = reOpen(cameraId, startedFor = null)
+
+    // GPX R88 — the check, the teardown's state and the new open's claim are one step, so a close
+    // after it moves the generation and the new open does nothing. [startedFor] is the generation of
+    // an open retrying itself: a close or a later open since then ends the retry.
+    private fun reOpen(cameraId: String, startedFor: Long?) {
+        val device: CameraDevice
+        val session: CameraCaptureSession?
+        val generation: Long
+        synchronized(runningLock) {
+            if (startedFor != null && openGeneration.get() != startedFor) return
+            device = cameraDevice ?: return
+            if (surfaceEncoder == null) return
+            cameraDevice = null
+            session = cameraCaptureSession
+            cameraCaptureSession = null
+            isRunning = false
+            isPrepared = true
+            this.cameraId = cameraId
+            generation = openGeneration.incrementAndGet()
         }
+        resetControls()
+        session?.close()
+        device.close()
+        openClaimed(cameraId, generation)
     }
 
     val zoomRange: Range<Float>
@@ -1287,24 +1315,36 @@ class Camera2ApiManager(context: Context) {
         // itself rather than assign cameraDevice and start a preview over a closed camera.
         // GPX R82 — under the lock an open assigns its device and sets the running flag under, so that
         // open sees the move, and the device taken here is the one to close.
-        val device = synchronized(runningLock) {
+        // GPX R88 — the flags and the surface change in the same step, so nothing opens in between
+        // and no reopen is handed a surface this close releases. The platform closes run outside it.
+        val device: CameraDevice?
+        val session: CameraCaptureSession?
+        var surface: Surface? = null
+        synchronized(runningLock) {
             openGeneration.incrementAndGet()
-            cameraDevice.also { cameraDevice = null }
+            device = cameraDevice
+            cameraDevice = null
+            session = cameraCaptureSession
+            cameraCaptureSession = null
+            if (resetSurface) {
+                surface = surfaceEncoder
+                surfaceEncoder = null
+                builderInputSurface = null
+            }
+            isPrepared = false
+            isRunning = false
         }
+        resetControls()
+        session?.close()
+        device?.close() // GPX R82
+        surface?.release()
+    }
+
+    private fun resetControls() {
         isExposureLockEnabled = false
         isWhiteBalanceLockEnabled = false
         isLanternEnabled = false
         zoomLevel = 1.0f
-        cameraCaptureSession?.close()
-        cameraCaptureSession = null
-        device?.close() // GPX R82
-        if (resetSurface) {
-            surfaceEncoder?.release()
-            surfaceEncoder = null
-            builderInputSurface = null
-        }
-        isPrepared = false
-        isRunning = false
     }
 
     fun addImageListener(width: Int, height: Int, format: Int, maxImages: Int, autoClose: Boolean, listener: ImageCallback) {
