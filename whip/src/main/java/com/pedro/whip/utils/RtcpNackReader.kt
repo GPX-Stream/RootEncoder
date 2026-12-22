@@ -4,17 +4,21 @@ import com.pedro.rtsp.utils.CryptoProperties
 import com.pedro.rtsp.utils.CryptoUtils
 import com.pedro.rtsp.utils.RtpConstants
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 
 /** The packets of one stream that the server asks to have sent again. */
 data class Nack(val mediaSsrc: Long, val sequences: List<Int>)
 
 /**
  * GPX R90 — reads the generic NACKs (RFC 4585 6.2.1) out of the server's SRTCP. A packet that does
- * not authenticate is not acted on.
+ * not authenticate, or that was read before, is not acted on (RFC 3711 3.3.2).
  */
 class RtcpNackReader(serverRtcp: CryptoProperties) {
 
   private val crypto = CryptoUtils(serverRtcp)
+
+  // per sender: the highest SRTCP index read, and a mask of the 64 at and below it
+  private val replay = HashMap<Long, Pair<Int, Long>>()
 
   fun read(packet: ByteArray): List<Nack> {
     // RTCP rather than RTP (RFC 5761 4)
@@ -55,11 +59,28 @@ class RtcpNackReader(serverRtcp: CryptoProperties) {
     val indexAt = tagAt - 4
     if (indexAt < 8) return null
     val tag = crypto.calculateHmac(packet.copyOfRange(0, tagAt))
-    if (!tag.contentEquals(packet.copyOfRange(tagAt, packet.size))) return null
+    if (!MessageDigest.isEqual(tag, packet.copyOfRange(tagAt, packet.size))) return null
     val word = ByteBuffer.wrap(packet, indexAt, 4).int
+    if (!isNew(u32(packet, 4), word and 0x7FFFFFFF)) return null
     if (word >= 0) return packet.copyOfRange(0, indexAt) // E bit clear: sent in the clear
     val iv = crypto.generateIv(u32(packet, 4), (word and 0x7FFFFFFF).toLong())
     return packet.copyOfRange(0, 8) + crypto.encrypt(packet.copyOfRange(8, indexAt), iv)
+  }
+
+  private fun isNew(sender: Long, index: Int): Boolean {
+    val (highest, mask) = replay[sender] ?: run {
+      replay[sender] = index to 1L
+      return true
+    }
+    if (index > highest) {
+      val shift = index - highest
+      replay[sender] = index to (if (shift < REPLAY_WINDOW) (mask shl shift) or 1L else 1L)
+      return true
+    }
+    val behind = highest - index
+    if (behind >= REPLAY_WINDOW || mask and (1L shl behind) != 0L) return false
+    replay[sender] = highest to (mask or (1L shl behind))
+    return true
   }
 
   private fun u16(data: ByteArray, at: Int): Int =
@@ -70,5 +91,6 @@ class RtcpNackReader(serverRtcp: CryptoProperties) {
   private companion object {
     const val TRANSPORT_FEEDBACK = 205
     const val GENERIC_NACK = 1
+    const val REPLAY_WINDOW = 64
   }
 }

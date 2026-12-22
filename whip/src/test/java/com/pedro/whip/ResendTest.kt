@@ -3,10 +3,13 @@ package com.pedro.whip
 import com.pedro.rtsp.utils.CryptoUtils
 import com.pedro.whip.dtls.DtlsUtils
 import com.pedro.whip.utils.Nack
+import com.pedro.whip.utils.ResendBudget
 import com.pedro.whip.utils.ResendBuffer
 import com.pedro.whip.utils.RtcpNackReader
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -52,11 +55,11 @@ class ResendTest {
   private val serverSends = DtlsUtils.deriveSrtpKeys(exported, isClient = false).rtcp
   private val reader = RtcpNackReader(DtlsUtils.deriveSrtpKeys(exported, isClient = true).serverRtcp)
 
-  private fun protect(plain: ByteArray): ByteArray {
+  private fun protect(plain: ByteArray, index: Int = 3): ByteArray {
     val crypto = CryptoUtils(serverSends)
     val ssrc = ByteBuffer.wrap(plain, 4, 4).int.toLong() and 0xFFFFFFFFL
-    val body = crypto.encrypt(plain.copyOfRange(8, plain.size), crypto.generateIv(ssrc, 3))
-    val packet = plain.copyOfRange(0, 8) + body + ByteBuffer.allocate(4).putInt(3 or (1 shl 31)).array()
+    val body = crypto.encrypt(plain.copyOfRange(8, plain.size), crypto.generateIv(ssrc, index.toLong()))
+    val packet = plain.copyOfRange(0, 8) + body + ByteBuffer.allocate(4).putInt(index or (1 shl 31)).array()
     return packet + crypto.calculateHmac(packet)
   }
 
@@ -73,6 +76,30 @@ class ResendTest {
   @Test
   fun `a nack in an encrypted compound packet is read, across the sequence wrap`() {
     assertEquals(listOf(Nack(111, listOf(65_535, 0, 2))), reader.read(protect(compound)))
+  }
+
+  @Test
+  fun `a packet read before, or far behind the newest, asks for nothing`() {
+    val first = protect(compound, 100)
+    assertEquals(1, reader.read(first).size)
+    assertEquals(0, reader.read(first).size)
+    // late but not seen yet, then the same again
+    assertEquals(1, reader.read(protect(compound, 99)).size)
+    assertEquals(0, reader.read(protect(compound, 99)).size)
+    assertEquals(1, reader.read(protect(compound, 300)).size)
+    assertEquals(0, reader.read(protect(compound, 101)).size)
+  }
+
+  @Test
+  fun `resends spend no more than their share of the media sent`() {
+    val budget = ResendBudget(share = 4, maxBytes = 2_000)
+    assertTrue(budget.spend(1_200))
+    assertFalse(budget.spend(1_200))
+    budget.onMedia(1_600)
+    assertTrue(budget.spend(1_200))
+    budget.onMedia(1_000_000)
+    assertTrue(budget.spend(1_200))
+    assertFalse(budget.spend(1_200))
   }
 
   @Test

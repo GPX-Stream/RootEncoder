@@ -101,6 +101,11 @@ class WhipConnectStopRaceTest {
     private val peerFingerprint = MessageDigest.getInstance("SHA-256").digest(cert.certificate.encoded)
       .joinToString(":") { "%02X".format(it) }
     @Volatile private var closed = false
+    @Volatile var serverKeys: SrtpKeys? = null
+    @Volatile var active = false
+    @Volatile var offerText = ""
+    val media = CopyOnWriteArrayList<ByteArray>()
+    fun sendToClient(b: ByteArray) { udp.send(DatagramPacket(b, b.size, peerSocket.client)) }
     // GPX R77 — how long the ingest holds a DELETE before it answers, and how many DELETEs it has
     // received, with the session path of the last one.
     @Volatile var deleteDelayMs = 0L
@@ -120,6 +125,7 @@ class WhipConnectStopRaceTest {
       ex.use {
         if (ex.requestMethod == "POST") {
           val offer = ex.requestBody.readBytes().decodeToString()
+          offerText = offer
           val clientFingerprint = offer.lines().map { it.trim() }
             .first { it.startsWith("a=fingerprint:sha-256") }.removePrefix("a=fingerprint:sha-256").trim()
           startPeer(clientFingerprint)
@@ -129,7 +135,7 @@ class WhipConnectStopRaceTest {
             "a=ice-ufrag:srvfrag\r\n" +
             "a=ice-pwd:srvpassword0123456789ab\r\n" +
             "a=fingerprint:sha-256 $peerFingerprint\r\n" +
-            "a=setup:passive\r\n" +
+            "a=setup:${if (active) "active" else "passive"}\r\n" +
             "a=mid:0\r\n" +
             "a=candidate:0 1 udp 2130706431 $localIp ${udp.localPort} typ host generation 0\r\n"
           val body = answer.toByteArray()
@@ -167,7 +173,9 @@ class WhipConnectStopRaceTest {
           peerSocket.client = InetSocketAddress(packet.address, packet.port)
           val data = packet.data.copyOf(packet.length)
           val first = data[0].toInt() and 0xFF
-          if (first in 20..63) {
+          if (first in 128..191) {
+            if ((data[1].toInt() and 0xFF) !in 192..223) media.add(data)
+          } else if (first in 20..63) {
             transport?.enqueue(data)
           } else if (first < 4 && data.size >= 20) {
             val id = data.copyOfRange(8, 20)
@@ -186,11 +194,16 @@ class WhipConnectStopRaceTest {
       val transport = DtlsTransport(peerSocket)
       this.transport = transport
       startReader()
-      dtlsServer = DtlsServerConnection(cert, clientFingerprint)
-      dtlsServer!!.start(transport, object : DtlsConnection.Callback {
-        override fun onHandshakeComplete(keys: SrtpKeys) {}
-        override fun onHandshakeFailed(reason: String?) {}
-      })
+      val cb = object : DtlsConnection.Callback {
+        override fun onHandshakeComplete(keys: SrtpKeys) { serverKeys = keys }
+        override fun onHandshakeFailed(reason: String?) { println("handshake failed $reason") }
+      }
+      if (active) {
+        com.pedro.whip.dtls.DtlsClientConnection(cert, clientFingerprint).start(transport, cb)
+      } else {
+        dtlsServer = DtlsServerConnection(cert, clientFingerprint)
+        dtlsServer!!.start(transport, cb)
+      }
     }
 
     fun close() {
@@ -312,6 +325,40 @@ class WhipConnectStopRaceTest {
     assertTrue("timed out waiting for: $what", latch.await(20, TimeUnit.SECONDS))
 
   private fun stopLeakedSender(client: WhipClient) = runBlocking { senderOf(client).stop() }
+
+  // GPX R90
+  @Test
+  fun `a nack from the ingest is answered by the real client`() = nackRun(false)
+
+  @Test
+  fun `a nack is answered when the client is the DTLS server`() = nackRun(true)
+
+  private fun nackRun(active: Boolean) {
+    ingest!!.active = active
+    val checker = GatedChecker().apply { releaseSuccess.countDown() }
+    val client = client(checker)
+    try {
+      client.connect(ingest!!.url)
+      waitUntil("sender running") { running(client) }
+      assertTrue(ingest!!.offerText, ingest!!.offerText.lines().any { it.trim() == "a=rtcp-fb:96 nack" })
+      waitUntil("server keys") { ingest!!.serverKeys != null }
+      val f = byteArrayOf(1, 5, 6, 7)
+      senderOf(client).sendMediaFrame(ByteBuffer.wrap(f), com.pedro.common.frame.MediaFrame.Info(0, 4, 10_000, false), com.pedro.common.frame.MediaFrame.Type.AUDIO)
+      waitUntil("media") { ingest!!.media.isNotEmpty() }
+      val first = ingest!!.media[0]
+      val seq = ((first[2].toInt() and 0xFF) shl 8) or (first[3].toInt() and 0xFF)
+      val plain = ByteBuffer.allocate(16).put(0x81.toByte()).put(205.toByte()).putShort(3).putInt(9).put(first, 8, 4).putShort(seq.toShort()).putShort(0).array()
+      val c = com.pedro.rtsp.utils.CryptoUtils(ingest!!.serverKeys!!.rtcp)
+      val p = plain.copyOf(8) + c.encrypt(plain.copyOfRange(8, 16), c.generateIv(9, 3)) + ByteBuffer.allocate(4).putInt(3 or (1 shl 31)).array()
+      ingest!!.sendToClient(p + c.calculateHmac(p))
+      waitUntil("resend", 5_000) { ingest!!.media.size > 1 }
+      org.junit.Assert.assertArrayEquals(first, ingest!!.media[1])
+      assertEquals(emptyList<String>(), checker.failures.toList())
+    } finally {
+      runBlocking { senderOf(client).stop() }
+      client.disconnect()
+    }
+  }
 
   /**
    * GPX R62 — a stop that arrives after `onConnectionSuccess` has been called and before

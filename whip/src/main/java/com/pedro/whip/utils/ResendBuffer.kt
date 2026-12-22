@@ -48,3 +48,24 @@ class ResendBuffer(
     const val NANOS_PER_MS = 1_000_000L
   }
 }
+
+/**
+ * GPX R90 — caps what resends add to the uplink: 1 byte for every [share] bytes of media sent, saved
+ * up to [maxBytes]. On a full uplink, unlimited resends add traffic and deliver nothing more.
+ */
+class ResendBudget(private val share: Int, private val maxBytes: Int) {
+  private var credit = maxBytes
+
+  @Synchronized
+  fun onMedia(bytes: Int) {
+    credit = minOf(maxBytes, credit + bytes / share)
+  }
+
+  /** Takes [bytes] from the budget, or returns false and takes nothing. */
+  @Synchronized
+  fun spend(bytes: Int): Boolean {
+    if (credit < bytes) return false
+    credit -= bytes
+    return true
+  }
+}
