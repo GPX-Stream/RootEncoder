@@ -24,6 +24,8 @@ import com.pedro.whip.dtls.DtlsServerConnection
 import com.pedro.whip.dtls.DtlsTransport
 import com.pedro.whip.dtls.SrtpKeys
 import com.pedro.whip.utils.RtcpNackReader
+import com.pedro.common.TimeUtils
+import com.pedro.whip.utils.RtcpProbe
 import com.pedro.whip.utils.InboundSilenceTracker
 import com.pedro.whip.utils.Network
 import com.pedro.whip.utils.readFrom
@@ -106,6 +108,7 @@ class WhipClient(private val connectChecker: ConnectChecker) {
     // receiving the stream rather than only holding the ICE session.
     private val mediaPlaneIn = AtomicLong(0)
     @Volatile private var nackReader: RtcpNackReader? = null // GPX R90
+    @Volatile private var rtcpProbe: RtcpProbe? = null // GPX diagnostic (#1529)
     // GPX R42 — when that media-plane feedback last arrived, read by getInboundSilenceMs(). A count
     // alone cannot show that the feedback has stopped.
     internal val inboundSilence = InboundSilenceTracker()
@@ -548,6 +551,11 @@ class WhipClient(private val connectChecker: ConnectChecker) {
                     whipSender.setSocketsInfo(socket)
                     whipSender.setCrypto(srtpKeys.rtp, srtpKeys.rtcp)
                     nackReader = RtcpNackReader(srtpKeys.serverRtcp) // GPX R90
+                    // GPX diagnostic (#1529)
+                    rtcpProbe = RtcpProbe(
+                        srtpKeys.serverRtcp, commandsManager.videoSsrc, commandsManager.audioSsrc,
+                        { TimeUtils.getCurrentTimeNano() }, { Log.i("RtcpProbe", it) },
+                    )
                     whipSender.start()
                     // GPX R42 — media is flowing from here, so start the inbound-silence clock.
                     inboundSilence.start()
@@ -601,6 +609,9 @@ class WhipClient(private val connectChecker: ConnectChecker) {
                 if (n <= 5L || n % 50L == 0L) Log.i(TAG, "media-plane in from server: $n")
                 // GPX R90 — answer the server's resend requests
                 nackReader?.read(bytes)?.forEach { whipSender.resend(it) }
+                // GPX diagnostic (#1529): a parse fault is logged, never raised
+                runCatching { rtcpProbe?.onPacket(bytes) }
+                    .onFailure { Log.w("RtcpProbe", "parse failed: ${it.message}") }
             }
             else -> {
                 try {
@@ -685,6 +696,7 @@ class WhipClient(private val connectChecker: ConnectChecker) {
         val closing = iceSocket
         iceSocket = null
         nackReader = null // GPX R90
+        rtcpProbe = null // GPX diagnostic (#1529)
         runCatching { dtlsConnection?.close() } // GPX R65 — a throw here must not end the teardown
         dtlsConnection = null
         if (isStreaming) whipSender.stop()
