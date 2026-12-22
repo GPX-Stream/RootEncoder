@@ -61,6 +61,12 @@ class ResendBudget(private val share: Int, private val maxBytes: Int) {
     credit = minOf(maxBytes, credit + bytes / share)
   }
 
+  /** Returns [bytes] that were reserved and not sent. */
+  @Synchronized
+  fun giveBack(bytes: Int) {
+    credit = minOf(maxBytes, credit + bytes)
+  }
+
   /** Takes [bytes] from the budget, or returns false and takes nothing. */
   @Synchronized
   fun spend(bytes: Int): Boolean {

@@ -82,6 +82,8 @@ class WhipSenderHoldTest {
     val sequence = ((first[2].toInt() and 0xFF) shl 8) or (first[3].toInt() and 0xFF)
 
     sender.resend(Nack(commands.audioSsrc + 1, listOf(sequence)))
+    // requests for a packet that is not held must not use up the resend budget
+    sender.resend(Nack(commands.audioSsrc, List(200) { (sequence + 1) and 0xFFFF }))
     sender.resend(Nack(commands.audioSsrc, listOf(sequence)))
     sender.stop()
 

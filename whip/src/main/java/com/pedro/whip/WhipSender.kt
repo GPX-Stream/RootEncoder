@@ -177,7 +177,10 @@ class WhipSender(
             resendAsked++
             // a whole packet is reserved, so that one refused here stays free to be asked for again
             if (!resendBudget.spend(MAX_PACKET_BYTES)) return@forEach
-            val packet = buffer.take(sequence) ?: return@forEach
+            val packet = buffer.take(sequence)
+            // only what is written is charged: a request that sends nothing must not use up the budget
+            resendBudget.giveBack(MAX_PACKET_BYTES - (packet?.size ?: 0))
+            if (packet == null) return@forEach
             try {
                 rtpSocket?.sendFrame(RtpFrame(packet, 0, packet.size, 0))
                 resendSent++
