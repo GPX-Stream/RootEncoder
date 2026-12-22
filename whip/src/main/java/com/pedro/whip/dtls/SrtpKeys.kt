@@ -26,5 +26,7 @@ import com.pedro.rtsp.utils.CryptoProperties
  */
 data class SrtpKeys(
   val rtp: CryptoProperties,
-  val rtcp: CryptoProperties
+  val rtcp: CryptoProperties,
+  // GPX R90 — the keys of the RTCP the server sends
+  val serverRtcp: CryptoProperties
 )

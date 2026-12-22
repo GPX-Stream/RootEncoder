@@ -14,6 +14,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import com.pedro.whip.utils.Nack
+import org.junit.Assert.assertArrayEquals
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -63,6 +65,28 @@ class WhipSenderHoldTest {
   @After
   fun tearDown() {
     Dispatchers.resetMain()
+  }
+
+  // GPX R90
+  @Test
+  fun `a nacked packet is written again unchanged, and one of another stream is not`() = runBlocking {
+    val socket = RecordingSocket()
+    val commands = CommandsManager().apply { videoDisabled = true }
+    val sender = WhipSender(checker, commands)
+    sender.setAudioInfo(48_000, true)
+    sender.setSocketsInfo(socket)
+    sender.start()
+    sender.audio(timestampUs = 10_000, mark = 1)
+    withTimeout(5_000) { while (socket.mediaPackets().isEmpty()) delay(10) }
+    val first = socket.mediaPackets().single()
+    val sequence = ((first[2].toInt() and 0xFF) shl 8) or (first[3].toInt() and 0xFF)
+
+    sender.resend(Nack(commands.audioSsrc + 1, listOf(sequence)))
+    sender.resend(Nack(commands.audioSsrc, listOf(sequence)))
+    sender.stop()
+
+    assertEquals(2, socket.mediaPackets().size)
+    assertArrayEquals(first, socket.mediaPackets()[1])
   }
 
   @Test

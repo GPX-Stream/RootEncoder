@@ -89,13 +89,22 @@ object DtlsUtils {
    * @return keys used to protect the packets that we send
    */
   fun deriveSrtpKeys(exportedKeys: ByteArray, isClient: Boolean): SrtpKeys {
+    // GPX R90 — the other side's keys, to read what the server sends
+    val serverKeyOffset = if (isClient) KEY_LENGTH else 0
+    val serverSaltOffset = 2 * KEY_LENGTH + if (isClient) SALT_LENGTH else 0
+    val serverRtcp = deriveCryptoProperties(
+      exportedKeys.copyOfRange(serverKeyOffset, serverKeyOffset + KEY_LENGTH),
+      exportedKeys.copyOfRange(serverSaltOffset, serverSaltOffset + SALT_LENGTH),
+      rtcp = true
+    )
     val keyOffset = if (isClient) 0 else KEY_LENGTH
     val saltOffset = 2 * KEY_LENGTH + if (isClient) 0 else SALT_LENGTH
     val masterKey = exportedKeys.copyOfRange(keyOffset, keyOffset + KEY_LENGTH)
     val masterSalt = exportedKeys.copyOfRange(saltOffset, saltOffset + SALT_LENGTH)
     return SrtpKeys(
       rtp = deriveCryptoProperties(masterKey, masterSalt, rtcp = false),
-      rtcp = deriveCryptoProperties(masterKey, masterSalt, rtcp = true)
+      rtcp = deriveCryptoProperties(masterKey, masterSalt, rtcp = true),
+      serverRtcp = serverRtcp
     )
   }
 
