@@ -334,6 +334,8 @@ class CommandsManager {
             }
             if (media.isNotEmpty()) {
                 videoBody = media +
+                    // GPX R90 — lost packets are resent when the server asks. PLI is not offered.
+                    "a=rtcp-fb:${RtpConstants.payloadType + rtpTracks.trackVideo} nack\r\n" +
                     "a=rtcp-mux\r\n" +
                     "a=setup:actpass\r\n" +
                     "a=ssrc:$videoSsrc cname:$cName\r\n" +
@@ -349,6 +351,7 @@ class CommandsManager {
                 else  -> throw IllegalArgumentException("Unsupported codec: ${audioCodec.name}")
             }
             audioBody = media +
+                "a=rtcp-fb:${RtpConstants.payloadType + rtpTracks.trackAudio} nack\r\n" + // GPX R90
                 "a=rtcp-mux\r\n" +
                 "a=setup:actpass\r\n" +
                 "a=ssrc:$audioSsrc cname:$cName\r\n" +

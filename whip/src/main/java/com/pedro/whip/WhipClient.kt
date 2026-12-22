@@ -23,6 +23,7 @@ import com.pedro.whip.dtls.DtlsConnection
 import com.pedro.whip.dtls.DtlsServerConnection
 import com.pedro.whip.dtls.DtlsTransport
 import com.pedro.whip.dtls.SrtpKeys
+import com.pedro.whip.utils.RtcpNackReader
 import com.pedro.whip.utils.InboundSilenceTracker
 import com.pedro.whip.utils.Network
 import com.pedro.whip.utils.readFrom
@@ -104,6 +105,7 @@ class WhipClient(private val connectChecker: ConnectChecker) {
     // publisher these are the server's RTCP feedback, so their presence shows the ingest is
     // receiving the stream rather than only holding the ICE session.
     private val mediaPlaneIn = AtomicLong(0)
+    @Volatile private var nackReader: RtcpNackReader? = null // GPX R90
     // GPX R42 — when that media-plane feedback last arrived, read by getInboundSilenceMs(). A count
     // alone cannot show that the feedback has stopped.
     internal val inboundSilence = InboundSilenceTracker()
@@ -545,6 +547,7 @@ class WhipClient(private val connectChecker: ConnectChecker) {
                     if (!gate.isCurrent(gen)) return@launch
                     whipSender.setSocketsInfo(socket)
                     whipSender.setCrypto(srtpKeys.rtp, srtpKeys.rtcp)
+                    nackReader = RtcpNackReader(srtpKeys.serverRtcp) // GPX R90
                     whipSender.start()
                     // GPX R42 — media is flowing from here, so start the inbound-silence clock.
                     inboundSilence.start()
@@ -591,11 +594,13 @@ class WhipClient(private val connectChecker: ConnectChecker) {
         when (first) {
             in 20..63 -> dtlsTransport.enqueue(bytes)
             in 128..191 -> {
-                // GPX R14 — RTP and RTCP are not consumed by a send-only publisher, but counted:
-                // feedback arriving here means the server is receiving the stream. Log throttled.
+                // GPX R14 — the server's packets are counted: feedback arriving here means the server is
+                // receiving the stream. Log throttled.
                 val n = mediaPlaneIn.incrementAndGet()
                 inboundSilence.onInbound() // GPX R42
                 if (n <= 5L || n % 50L == 0L) Log.i(TAG, "media-plane in from server: $n")
+                // GPX R90 — answer the server's resend requests
+                nackReader?.read(bytes)?.forEach { whipSender.resend(it) }
             }
             else -> {
                 try {
@@ -679,6 +684,7 @@ class WhipClient(private val connectChecker: ConnectChecker) {
         // fails the loop's read, so the field must say so before that close.
         val closing = iceSocket
         iceSocket = null
+        nackReader = null // GPX R90
         runCatching { dtlsConnection?.close() } // GPX R65 — a throw here must not end the teardown
         dtlsConnection = null
         if (isStreaming) whipSender.stop()

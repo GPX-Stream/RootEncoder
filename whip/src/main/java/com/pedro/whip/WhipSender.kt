@@ -24,6 +24,9 @@ import com.pedro.rtsp.rtp.sockets.RtpSocketTcp
 import com.pedro.rtsp.rtsp.RtpFrame
 import com.pedro.rtsp.utils.CryptoProperties
 import com.pedro.rtsp.utils.RtpConstants
+import com.pedro.whip.utils.Nack
+import com.pedro.whip.utils.ResendBudget
+import com.pedro.whip.utils.ResendBuffer
 import com.pedro.whip.webrtc.CommandsManager
 import kotlinx.coroutines.isActive
 import java.io.IOException
@@ -38,6 +41,13 @@ class WhipSender(
     private var audioPacket: BasePacket = AacPacket(commandsManager.rtpTracks.trackAudio)
     private var rtpSocket: BaseRtpSocket? = null
     private var baseSenderReport: BaseSenderReport? = null
+    // GPX R90 — what was sent last, to answer the server's resend requests
+    private val videoResend = ResendBuffer(VIDEO_HISTORY, RESEND_MAX_AGE_MS, RESEND_MIN_GAP_MS) { System.nanoTime() }
+    private val audioResend = ResendBuffer(AUDIO_HISTORY, RESEND_MAX_AGE_MS, RESEND_MIN_GAP_MS) { System.nanoTime() }
+    private val resendBudget = ResendBudget(RESEND_SHARE, RESEND_BURST_BYTES)
+    private var resendAsked = 0L
+    private var resendSent = 0L
+    private var resendLoggedAt = 0L
 
     @Throws(IOException::class)
     fun setSocketsInfo(socket: UdpStreamSocket) {
@@ -93,8 +103,8 @@ class WhipSender(
         // GPX R14 — cap WHIP packets at 1200 bytes. An SFU relaying to viewers adds RTX and header
         // extensions, and at the RTSP default the relayed packet exceeds path MTU on the viewer leg,
         // fragments and is dropped, so keyframes never arrive and the viewer sees no picture.
-        videoPacket.overrideMaxPacketSize(1200)
-        audioPacket.overrideMaxPacketSize(1200)
+        videoPacket.overrideMaxPacketSize(MAX_PACKET_BYTES)
+        audioPacket.overrideMaxPacketSize(MAX_PACKET_BYTES)
         val isTcp = rtpSocket is RtpSocketTcp
         while (scope.isActive && running) {
             val error = runCatching {
@@ -103,6 +113,10 @@ class WhipSender(
                         var size = 0L
                         var isVideo = false
                         rtpFrames.forEach { rtpFrame ->
+                            // GPX R90 — held before it is written, so that a request cannot arrive first
+                            val history = if (rtpFrame.isVideoFrame(commandsManager.rtpTracks.trackVideo)) videoResend else audioResend
+                            history.put(rtpFrame.buffer)
+                            resendBudget.onMedia(rtpFrame.buffer.size)
                             rtpSocket?.sendFrame(rtpFrame)
                             //4 is tcp header length
                             val packetSize = (if (isTcp) rtpFrame.length + 4 else rtpFrame.length).toLong()
@@ -148,7 +162,43 @@ class WhipSender(
         }
     }
 
+    /**
+     * GPX R90 — writes again the packets of [nack] that are still held. They are not counted in
+     * [bytesSend]: that count tells the liveness check that new media is leaving.
+     */
+    suspend fun resend(nack: Nack) {
+        if (!running) return
+        val buffer = when {
+            !commandsManager.videoDisabled && nack.mediaSsrc == commandsManager.videoSsrc -> videoResend
+            !commandsManager.audioDisabled && nack.mediaSsrc == commandsManager.audioSsrc -> audioResend
+            else -> return
+        }
+        nack.sequences.forEach { sequence ->
+            resendAsked++
+            // a whole packet is reserved, so that one refused here stays free to be asked for again
+            if (!resendBudget.spend(MAX_PACKET_BYTES)) return@forEach
+            val packet = buffer.take(sequence)
+            // only what is written is charged: a request that sends nothing must not use up the budget
+            resendBudget.giveBack(MAX_PACKET_BYTES - (packet?.size ?: 0))
+            if (packet == null) return@forEach
+            try {
+                rtpSocket?.sendFrame(RtpFrame(packet, 0, packet.size, 0))
+                resendSent++
+            } catch (e: IOException) {
+                // a fault of the connection is reported by the media send, not by a resend
+                Log.w(TAG, "resend failed: ${e.validMessage()}")
+            }
+        }
+        val now = System.nanoTime()
+        if (now - resendLoggedAt >= RESEND_LOG_NANOS) {
+            resendLoggedAt = now
+            Log.i(TAG, "resend: $resendAsked asked, $resendSent sent")
+        }
+    }
+
     override suspend fun stopImp(clear: Boolean) {
+        videoResend.clear() // GPX R90
+        audioResend.clear()
         baseSenderReport?.reset()
         baseSenderReport?.close()
         rtpSocket?.close()
@@ -162,5 +212,20 @@ class WhipSender(
             MediaFrame.Type.VIDEO -> videoPacket.createAndSendPacket(mediaFrame) { callback(it) }
             MediaFrame.Type.AUDIO -> audioPacket.createAndSendPacket(mediaFrame) { callback(it) }
         }
+    }
+
+    private companion object {
+        // GPX R90 — about 9 s of video and 4 s of Opus at 1080p 2 Mbit/s; the age limit is the tighter one
+        const val VIDEO_HISTORY = 2048
+        const val AUDIO_HISTORY = 256
+        // GPX R90 — a packet later than this is behind the next keyframe (1 s by default)
+        const val RESEND_MAX_AGE_MS = 1_000L
+        // GPX R90 — above the 75 to 100 ms round trip to the ingest, so a request in flight adds no copy
+        const val RESEND_MIN_GAP_MS = 150L
+        // GPX R90 — resends add at most a quarter to the media, plus about one keyframe saved up
+        const val RESEND_SHARE = 4
+        const val RESEND_BURST_BYTES = 65_536
+        const val MAX_PACKET_BYTES = 1_200
+        const val RESEND_LOG_NANOS = 10_000_000_000L
     }
 }
