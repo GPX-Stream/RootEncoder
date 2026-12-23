@@ -1269,6 +1269,8 @@ abstract class StreamBase(
 
   private val getAacData: GetAudioData = object : GetAudioData {
     override fun getAudioData(audioBuffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+      encodedAudioFrames.incrementAndGet()
+      encodedAudioBytes.addAndGet(info.size.toLong())
       getAudioDataImp(audioBuffer, info)
       recordController.recordAudio(audioBuffer, info)
     }
@@ -1292,6 +1294,19 @@ abstract class StreamBase(
   private fun isCodecConfigOnly(info: MediaCodec.BufferInfo): Boolean =
     info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 &&
       info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME == 0
+
+  // GPX diagnostic (gpxstream-app #1220), not for release: what the stream encoders put out.
+  private val encodedVideoFrames = java.util.concurrent.atomic.AtomicLong()
+  private val encodedVideoBytes = java.util.concurrent.atomic.AtomicLong()
+  private val encodedKeyframes = java.util.concurrent.atomic.AtomicLong()
+  private val encodedAudioFrames = java.util.concurrent.atomic.AtomicLong()
+  private val encodedAudioBytes = java.util.concurrent.atomic.AtomicLong()
+
+  /** Running totals: video frames, video bytes, keyframes, audio frames, audio bytes. */
+  fun getEncoderOutputCounts(): LongArray = longArrayOf(
+    encodedVideoFrames.get(), encodedVideoBytes.get(), encodedKeyframes.get(),
+    encodedAudioFrames.get(), encodedAudioBytes.get(),
+  )
 
   private val getVideoData: GetVideoData = object : GetVideoData {
     override fun onVideoInfo(sps: ByteBuffer, pps: ByteBuffer?, vps: ByteBuffer?) {
@@ -1319,6 +1334,9 @@ abstract class StreamBase(
         }
       }
       if (!differentRecordResolution) recordController.recordVideo(videoBuffer, info)
+      encodedVideoFrames.incrementAndGet()
+      encodedVideoBytes.addAndGet(info.size.toLong())
+      if (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) encodedKeyframes.incrementAndGet()
       getVideoDataImp(videoBuffer, info)
     }
 

@@ -226,6 +226,6 @@ class WhipSender(
         const val RESEND_SHARE = 4
         const val RESEND_BURST_BYTES = 65_536
         const val MAX_PACKET_BYTES = 1_200
-        const val RESEND_LOG_NANOS = 10_000_000_000L
+        const val RESEND_LOG_NANOS = 1_000_000_000L // GPX diagnostic (#1220)
     }
 }
