@@ -75,6 +75,13 @@ class VideoLossTest {
   }
 
   @Test
+  fun `a receiver that started its count again is followed`() {
+    feed(receiverReport(block(VIDEO, 0, 0x000C_1000L)))
+    feed(receiverReport(block(VIDEO, 64, 0x0000_1C00L)))
+    assertEquals(2L, reader.videoLoss()?.report)
+  }
+
+  @Test
   fun `a sender report carries its block after the sender information`() {
     feed(rtcp(1, 200, 9, 0, 0, 0, 0, 0, *block(VIDEO, 64, 100)))
     assertEquals(0.25f, reader.videoLoss()?.lossFraction)

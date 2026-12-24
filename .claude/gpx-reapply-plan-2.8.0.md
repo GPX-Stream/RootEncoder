@@ -1904,6 +1904,19 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       udp and whip. Not bench-verified; no input that makes a codec do this is known.
       Marker: `git grep -n "GPX R87"`.
 
+- [x] R91 — the server's video loss report is readable (gpxstream-app #1220, automatic bitrate).
+      **Why.** Over WHIP the send queue does not see a limit beyond the device, so the app's bitrate
+      control needs the loss Dolby reports. The reports were already decrypted for R90 and not read.
+      **What.** `RtcpNackReader` keeps the newest receiver (or sender) report block for the video
+      SSRC: fraction lost, arrival time and a count. A block counts only when its extended highest
+      sequence number advanced, so a stalled link ages instead of reading 0%. `getVideoLoss()` on the
+      stream clients returns a `VideoLossReading` (`common`), null outside WHIP, before the first
+      report and when not streaming. One reader serves one connection, so nothing carries over.
+      **Limits.** The loss is what is left after resends. A caller that samples sees the newest report
+      only. SRT's loss feedback is not read.
+      **Tests.** `VideoLossTest`. Not bench-verified.
+      Marker: `git grep -n "GPX R91"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
@@ -1968,19 +1981,6 @@ prepared-codec claim. The narration around those facts is dropped.
 | `668ccc4f0`, `25ac918b3`, `72bd535bf` | Session-recap HTML files; not code. |
 | `b5426a617`, `cd1d3d5f3`, `1c9897787`, `8a837948e`, `b7d21328a` | Merge commits. |
 | `2fefe4c0e` as one unit | The legacy bundle is decomposed into R1–R6. |
-
-- [x] R91 — the server's video loss report is readable (gpxstream-app #1220, automatic bitrate).
-      **Why.** Over WHIP the send queue does not see a limit beyond the device, so the app's bitrate
-      control needs the loss Dolby reports. The reports were already decrypted for R90 and not read.
-      **What.** `RtcpNackReader` keeps the newest receiver (or sender) report block for the video
-      SSRC: fraction lost, arrival time and a count. A block counts only when its extended highest
-      sequence number advanced, so a stalled link ages instead of reading 0%. `getVideoLoss()` on the
-      stream clients returns a `VideoLossReading` (`common`), null outside WHIP, before the first
-      report and when not streaming. One reader serves one connection, so nothing carries over.
-      **Limits.** The loss is what is left after resends. A caller that samples sees the newest report
-      only. SRT's loss feedback is not read.
-      **Tests.** `VideoLossTest`. Not bench-verified.
-      Marker: `git grep -n "GPX R91"`.
 
 ## Upstream changes that force a re-derivation rather than a textual re-apply
 

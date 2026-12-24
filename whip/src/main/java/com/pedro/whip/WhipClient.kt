@@ -548,8 +548,10 @@ class WhipClient(private val connectChecker: ConnectChecker) {
                     if (!gate.isCurrent(gen)) return@launch
                     whipSender.setSocketsInfo(socket)
                     whipSender.setCrypto(srtpKeys.rtp, srtpKeys.rtcp)
-                    // GPX R90, R91
-                    nackReader = RtcpNackReader(srtpKeys.serverRtcp, commandsManager.videoSsrc)
+                    // GPX R90, R91 — published under the gate, so that a stop's teardown cannot clear the
+                    // field and then have an outliving job put its reader back
+                    val reader = RtcpNackReader(srtpKeys.serverRtcp, commandsManager.videoSsrc)
+                    if (!gate.locked { gate.isCurrent(gen).also { if (it) nackReader = reader } }) return@launch
                     whipSender.start()
                     // GPX R42 — media is flowing from here, so start the inbound-silence clock.
                     inboundSilence.start()

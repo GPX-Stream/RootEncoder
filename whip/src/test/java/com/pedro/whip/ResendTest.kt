@@ -53,7 +53,7 @@ class ResendTest {
 
   private val exported = ByteArray(60) { it.toByte() }
   private val serverSends = DtlsUtils.deriveSrtpKeys(exported, isClient = false).rtcp
-  private val reader = RtcpNackReader(DtlsUtils.deriveSrtpKeys(exported, isClient = true).serverRtcp)
+  private val reader = RtcpNackReader(DtlsUtils.deriveSrtpKeys(exported, isClient = true).serverRtcp, 0)
 
   private fun protect(plain: ByteArray, index: Int = 3): ByteArray {
     val crypto = CryptoUtils(serverSends)

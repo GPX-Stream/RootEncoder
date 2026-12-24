@@ -20,7 +20,7 @@ data class Nack(val mediaSsrc: Long, val sequences: List<Int>)
  */
 class RtcpNackReader(
   serverRtcp: CryptoProperties,
-  private val videoSsrc: Long = 0,
+  private val videoSsrc: Long,
   private val nowMs: () -> Long = { TimeUtils.getCurrentTimeMillis() },
 ) {
 
@@ -69,8 +69,10 @@ class RtcpNackReader(
       if (u32(data, at) == videoSsrc) {
         val highest = u32(data, at + 8).toInt()
         val last = lastReport
-        // the subtraction wraps with the 32-bit extended sequence number
-        if (last == null || highest - last.highestSequence > 0) {
+        // the subtraction wraps with the 32-bit extended sequence number. Far behind is a receiver
+        // that started its count again (RFC 3550 A.1), not a late report
+        val ahead = if (last == null) 1 else highest - last.highestSequence
+        if (ahead > 0 || ahead < -RECEIVER_RESTART) {
           val fraction = (data[at + 4].toInt() and 0xFF) / 256f
           lastReport = Report((last?.number ?: 0) + 1, highest, fraction, nowMs())
         }
@@ -132,6 +134,8 @@ class RtcpNackReader(
     const val SENDER_REPORT = 200
     const val RECEIVER_REPORT = 201
     const val REPORT_BLOCK_SIZE = 24
+    // RFC 3550 A.1 MAX_DROPOUT: a jump this large makes a receiver start its count again
+    const val RECEIVER_RESTART = 3_000
     const val TRANSPORT_FEEDBACK = 205
     const val GENERIC_NACK = 1
     const val REPLAY_WINDOW = 64
