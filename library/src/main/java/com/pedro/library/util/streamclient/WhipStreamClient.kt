@@ -16,6 +16,7 @@
 
 package com.pedro.library.util.streamclient
 
+import com.pedro.common.VideoLossReading
 import com.pedro.common.socket.base.SocketType
 import com.pedro.whip.WhipClient
 import javax.net.ssl.TrustManager
@@ -81,6 +82,9 @@ class WhipStreamClient(
 
   /** GPX R42 — silence since the server's last media-plane (RTCP) packet; see WhipClient. */
   override fun getInboundSilenceMs(): Long = whipClient.getInboundSilenceMs()
+
+  /** GPX R91 — the server's last video loss report; see WhipClient. */
+  override fun getVideoLoss(): VideoLossReading? = whipClient.getVideoLoss()
 
   override fun getQueueBytesOut(): Long = whipClient.getQueueBytesOut()
 

@@ -16,6 +16,7 @@
 
 package com.pedro.library.util.streamclient
 
+import com.pedro.common.VideoLossReading
 import com.pedro.common.socket.base.SocketType
 
 /**
@@ -58,6 +59,9 @@ abstract class StreamBaseClient {
    * session is established.
    */
   open fun getInboundSilenceMs(): Long = -1L
+
+  /** GPX R91 — the video loss the server last reported, or null where the protocol reads none. */
+  open fun getVideoLoss(): VideoLossReading? = null
   abstract fun getQueueBytesOut(): Long
   abstract fun getSentAudioFrames(): Long
   abstract fun getSentVideoFrames(): Long
