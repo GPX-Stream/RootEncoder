@@ -61,7 +61,8 @@ class RtcpNackReader(
     lastReport?.let { VideoLossReading(it.number, it.lossFraction, nowMs() - it.atMs) }
 
   // GPX R91 — a block counts only when the server has received something newer since the last
-  // counted one, so a link that delivers nothing ages instead of reading as no loss
+  // counted one, or has started its count again, so a link that delivers nothing ages instead of
+  // reading as no loss
   private fun reportBlocks(data: ByteArray, from: Int, end: Int, count: Int) {
     var at = from
     repeat(count) {
