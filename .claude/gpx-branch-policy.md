@@ -25,7 +25,7 @@ the pin stays the SHA: JitPack still serves the tag's first build under the name
 | `2.8.0-gpx1` to `2.8.0-gpx3` | Earlier pins of this line. |
 
 JitPack builds each tag and each full SHA, so a pin resolves its commit regardless of what any
-branch does afterwards.
+branch does afterwards (the name `beta1` is the exception, see the table).
 
 ## Retired lines
 
