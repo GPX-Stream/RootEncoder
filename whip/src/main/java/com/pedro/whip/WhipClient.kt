@@ -6,6 +6,7 @@ import com.pedro.common.AudioCodec
 import com.pedro.common.ConnectChecker
 import com.pedro.common.UrlParser
 import com.pedro.common.VideoCodec
+import com.pedro.common.VideoLossReading
 import com.pedro.common.base.ConnectGate
 import com.pedro.common.base.ConnectTag
 import com.pedro.common.base.TeardownTrace
@@ -547,7 +548,8 @@ class WhipClient(private val connectChecker: ConnectChecker) {
                     if (!gate.isCurrent(gen)) return@launch
                     whipSender.setSocketsInfo(socket)
                     whipSender.setCrypto(srtpKeys.rtp, srtpKeys.rtcp)
-                    nackReader = RtcpNackReader(srtpKeys.serverRtcp) // GPX R90
+                    // GPX R90, R91
+                    nackReader = RtcpNackReader(srtpKeys.serverRtcp, commandsManager.videoSsrc)
                     whipSender.start()
                     // GPX R42 — media is flowing from here, so start the inbound-silence clock.
                     inboundSilence.start()
@@ -807,6 +809,13 @@ class WhipClient(private val connectChecker: ConnectChecker) {
      * stops receiving the stream, which an outbound bytes-sent counter cannot show.
      */
     fun getInboundSilenceMs(): Long = if (!isStreaming) -1L else inboundSilence.silenceMs()
+
+    /**
+     * GPX R91 — the video loss the server last reported on this connection (RFC 3550 6.4.1), or
+     * null when not streaming or before the first report. It is the loss left after resends: a
+     * packet resent in time counts as received.
+     */
+    fun getVideoLoss(): VideoLossReading? = if (!isStreaming) null else nackReader?.videoLoss()
 
     /**
      * @param factor values from 0.1f to 1f

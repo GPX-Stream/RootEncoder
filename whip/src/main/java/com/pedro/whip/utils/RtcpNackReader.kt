@@ -1,5 +1,7 @@
 package com.pedro.whip.utils
 
+import com.pedro.common.TimeUtils
+import com.pedro.common.VideoLossReading
 import com.pedro.rtsp.utils.CryptoProperties
 import com.pedro.rtsp.utils.CryptoUtils
 import com.pedro.rtsp.utils.RtpConstants
@@ -12,8 +14,20 @@ data class Nack(val mediaSsrc: Long, val sequences: List<Int>)
 /**
  * GPX R90 — reads the generic NACKs (RFC 4585 6.2.1) out of the server's SRTCP. A packet that does
  * not authenticate, or that was read before, is not acted on (RFC 3711 3.3.2).
+ *
+ * GPX R91 — the same pass keeps the newest receiver report's loss for [videoSsrc] ([videoLoss]).
+ * One reader serves one connection, so a reading cannot outlive it. [nowMs] is elapsed realtime.
  */
-class RtcpNackReader(serverRtcp: CryptoProperties) {
+class RtcpNackReader(
+  serverRtcp: CryptoProperties,
+  private val videoSsrc: Long = 0,
+  private val nowMs: () -> Long = { TimeUtils.getCurrentTimeMillis() },
+) {
+
+  // GPX R91 — written by the receive loop, read from the app's thread
+  @Volatile private var lastReport: Report? = null
+
+  private class Report(val number: Long, val highestSequence: Int, val lossFraction: Float, val atMs: Long)
 
   private val crypto = CryptoUtils(serverRtcp)
 
@@ -31,12 +45,38 @@ class RtcpNackReader(serverRtcp: CryptoProperties) {
       val type = plain[at + 1].toInt() and 0xFF
       val end = at + 4 * (u16(plain, at + 2) + 1)
       if (end > plain.size) break
+      // GPX R91 — a report block follows the sender's SSRC, and in a sender report 20 more bytes
+      if (type == SENDER_REPORT) reportBlocks(plain, at + 28, end, format)
+      if (type == RECEIVER_REPORT) reportBlocks(plain, at + 8, end, format)
       if (type == TRANSPORT_FEEDBACK && format == GENERIC_NACK && end - at >= 16) {
         nacks.add(Nack(u32(plain, at + 8), sequences(plain, at + 12, end)))
       }
       at = end
     }
     return nacks
+  }
+
+  /** GPX R91 — the newest counted report on the video stream, or null before the first. */
+  fun videoLoss(): VideoLossReading? =
+    lastReport?.let { VideoLossReading(it.number, it.lossFraction, nowMs() - it.atMs) }
+
+  // GPX R91 — a block counts only when the server has received something newer since the last
+  // counted one, so a link that delivers nothing ages instead of reading as no loss
+  private fun reportBlocks(data: ByteArray, from: Int, end: Int, count: Int) {
+    var at = from
+    repeat(count) {
+      if (at + REPORT_BLOCK_SIZE > end) return
+      if (u32(data, at) == videoSsrc) {
+        val highest = u32(data, at + 8).toInt()
+        val last = lastReport
+        // the subtraction wraps with the 32-bit extended sequence number
+        if (last == null || highest - last.highestSequence > 0) {
+          val fraction = (data[at + 4].toInt() and 0xFF) / 256f
+          lastReport = Report((last?.number ?: 0) + 1, highest, fraction, nowMs())
+        }
+      }
+      at += REPORT_BLOCK_SIZE
+    }
   }
 
   // each entry is a sequence number and a mask of the 16 that follow it
@@ -89,6 +129,9 @@ class RtcpNackReader(serverRtcp: CryptoProperties) {
   private fun u32(data: ByteArray, at: Int): Long = ByteBuffer.wrap(data, at, 4).int.toLong() and 0xFFFFFFFFL
 
   private companion object {
+    const val SENDER_REPORT = 200
+    const val RECEIVER_REPORT = 201
+    const val REPORT_BLOCK_SIZE = 24
     const val TRANSPORT_FEEDBACK = 205
     const val GENERIC_NACK = 1
     const val REPLAY_WINDOW = 64

@@ -16,6 +16,7 @@
 
 package com.pedro.library.util.streamclient
 
+import com.pedro.common.VideoLossReading
 import com.pedro.common.socket.base.SocketType
 import com.pedro.rtsp.rtsp.Protocol
 import com.pedro.srt.srt.packets.control.handshake.EncryptionType
@@ -175,6 +176,9 @@ class GenericStreamClient(
 
   // GPX R7 — inbound-silence dead-link detection, delegated to whichever client is connected.
   override fun getInboundSilenceMs(): Long = connectedStreamClient?.getInboundSilenceMs() ?: -1L
+
+  // GPX R91
+  override fun getVideoLoss(): VideoLossReading? = connectedStreamClient?.getVideoLoss()
 
   override fun getQueueBytesOut(): Long = connectedStreamClient?.getQueueBytesOut() ?: 0L
 
