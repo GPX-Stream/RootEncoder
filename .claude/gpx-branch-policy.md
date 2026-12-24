@@ -13,14 +13,14 @@ Treat the `pedro` remote as fetch-only.
 
 ## Tags and who consumes them
 
-The consumer, `gpxstream-app`, pins a **full commit SHA** of this branch, not a tag
-(`ed1366560065c3b227d718ed21172a71e898c3b2` on 2026-11-28). The current value is in the app's
-`gradle/libs.versions.toml`, and the pin rules are in its `docs/runbooks/rootencoder-fork.md`.
-That runbook records Andy's ruling that the app pins SHAs until a `beta1` tag is cut, and that no
-`2.8.0-gpx4` is cut.
+The consumer, `gpxstream-app`, pins a **full commit SHA** of this branch, not a tag name. The
+current value is in the app's `gradle/libs.versions.toml`, and the pin rules are in its
+`docs/runbooks/rootencoder-fork.md`. The `beta1` tag names the commit the app's beta1 APK pins, but
+the pin stays the SHA: JitPack still serves the tag's first build under the name `beta1`.
 
 | Tag | What it is |
 |---|---|
+| `beta1` | `144d58868`, the merge of PR #42 (R90). Annotated. First cut 2026-12-20 at `aef0ddae1`, moved 2026-12-22. JitPack's build under this name is still `aef0ddae1`, without R90, so do not pin by the name unless that build has been deleted and rebuilt (possible until 2026-12-27). |
 | `alpha1` | `74227e260`, the R50–R51 tip. The app's runbook records it as the build that ran on the bench PDT. |
 | `2.8.0-gpx1` to `2.8.0-gpx3` | Earlier pins of this line. |
 
@@ -107,7 +107,8 @@ legible without running it.
   named risk, cleared. Design home: `gpxstream-app/docs/design/S8_recording_vod.md`
   (F2), build placement in its implementation plan (WP9).
 - **Never reuse or move a published tag.** JitPack caches builds per tag; a moved tag serves
-  stale or mismatched artifacts.
+  stale or mismatched artifacts. The one exception
+  is `beta1` on 2026-12-22 (Andy: "Keep it beta1 since that wasn't really used yet").
 - **JitPack's install command excludes `:app:assemble`** (`jitpack.yml`). JitPack's default
   Android build runs root-level `assemble`/`publishToMavenLocal`, which builds every module in
   `settings.gradle` including the sample `:app` module — the only one with no `maven-publish`
