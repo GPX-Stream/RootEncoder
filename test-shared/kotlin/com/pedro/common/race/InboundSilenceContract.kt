@@ -57,6 +57,7 @@ abstract class InboundSilenceContract<C : Any> : ConnectStopRaceContract<C>() {
       connect(client, url)
       waitUntil("onConnectionSuccess entered") { checker.successEntered.count == 0L }
       assertEquals("unknown while the connect starts", -1L, atStart.get())
+      assertEquals("unknown until the session is established", -1L, silence(client))
       checker.releaseSuccess.countDown()
       waitUntil("a reading") { silence(client) >= 0 }
     } finally {

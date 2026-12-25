@@ -1921,7 +1921,7 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
 
 - [x] R92 — the three clients do not drift unseen (gpxstream-app #1026, guard G-I). Test code and test
       build wiring only; the published library is the same.
-      **What.** `ClientDriftTest` (`common`) fails when `connect(url, isRetry)`, the public `disconnect()` or
+      **What.** `ClientDriftTest` (`common`) fails when `connect(url, isRetry)`, the public `disconnect()`,
       `reConnect(delay, backupUrl)` or `connectFailed(gen)` differs between the three clients. The connect and stop race tests the three
       `ConnectStopRaceTest` files shared are one class, `ConnectStopRaceContract`, in `test-shared/`, which the
       three modules add to their test sources. `InboundSilenceContract` states what `getInboundSilenceMs()`
