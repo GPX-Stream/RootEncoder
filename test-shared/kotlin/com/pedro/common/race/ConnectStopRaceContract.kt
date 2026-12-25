@@ -99,8 +99,12 @@ abstract class ConnectStopRaceContract<C : Any> {
     // GPX R65 — runs inside `onDisconnect`: the app's pattern of starting the next connect from it.
     @Volatile var onDisconnectHook: (() -> Unit)? = null
 
+    // GPX R92 — runs inside `onConnectionStarted`, while the connect is in progress.
+    @Volatile var onStartedHook: (() -> Unit)? = null
+
     override fun onConnectionStarted(url: String) {
       startedUrls.add(url)
+      onStartedHook?.invoke()
     }
 
     override fun onConnectionSuccess() {

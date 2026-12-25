@@ -48,10 +48,29 @@ abstract class InboundSilenceContract<C : Any> : ConnectStopRaceContract<C>() {
 
   @Test
   fun `silence is unknown until a session is established`() {
-    val checker = GatedChecker().apply { releaseSuccess.countDown() }
+    val checker = GatedChecker() // holds the connect inside onConnectionSuccess
     val client = clocked(checker)
     try {
       assertEquals(-1L, silence(client))
+      val atStart = AtomicLong(Long.MIN_VALUE)
+      checker.onStartedHook = { atStart.set(silence(client)) }
+      connect(client, url)
+      waitUntil("onConnectionSuccess entered") { checker.successEntered.count == 0L }
+      assertEquals("unknown while the connect starts", -1L, atStart.get())
+      checker.releaseSuccess.countDown()
+      waitUntil("a reading") { silence(client) >= 0 }
+    } finally {
+      checker.releaseSuccess.countDown()
+      stopAndWait(client)
+      stopLeakedSender(client)
+    }
+  }
+
+  @Test
+  fun `a failed connect leaves silence unknown`() {
+    val checker = GatedChecker().apply { releaseSuccess.countDown() }
+    val client = clocked(checker)
+    try {
       connect(client, unreachableUrl)
       waitUntil("connect error reported") { checker.failures.isNotEmpty() }
       assertEquals(-1L, silence(client))
@@ -99,7 +118,10 @@ abstract class InboundSilenceContract<C : Any> : ConnectStopRaceContract<C>() {
       offsetMs.addAndGet(30_000)
       stopAndWait(client)
       assertEquals(-1L, silence(client))
+      val atStart = AtomicLong(Long.MIN_VALUE)
+      checker.onStartedHook = { atStart.set(silence(client)) }
       established(client)
+      assertEquals("the new connect does not carry the old reading", -1L, atStart.get())
       assertTrue("${silence(client)}", silence(client) < 30_000)
     } finally {
       stopAndWait(client)

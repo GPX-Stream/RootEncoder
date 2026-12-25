@@ -8,9 +8,9 @@ import org.junit.Test
 import java.io.File
 
 /**
- * GPX R65, R81, R86 — `connect(url, isRetry)`, the public `disconnect()` and `reConnect(delay, backupUrl)` are
- * the same in the three clients, so a fix made in one and not the others fails here. Comments, indentation,
- * blank lines and default values are not compared. `disconnect(clear)` and `teardown` differ by protocol and
+ * GPX R65, R81, R86 — `connect(url, isRetry)`, the public `disconnect()`, `reConnect(delay, backupUrl)` and
+ * `connectFailed(gen)` are the same in the three clients, so a fix made in one and not the others fails here. Comments, indentation,
+ * blank lines, annotations and default values are not compared. `disconnect(clear)` and `teardown` differ by protocol and
  * are not compared.
  */
 class ClientDriftTest {
@@ -25,6 +25,7 @@ class ClientDriftTest {
     "fun connect(url: String?, isRetry: Boolean)",
     "fun disconnect()",
     "fun reConnect(delay: Long, backupUrl: String?)",
+    "private fun connectFailed(gen: Long)",
   )
 
   private fun code(path: String): List<String> = File(path).readLines()
@@ -42,6 +43,7 @@ class ClientDriftTest {
       depth += line.count { it == '{' } - line.count { it == '}' }
       depth == 0
     }
+    check(end >= 0) { "no end of function: $signature" }
     return body.take(end + 1).joinToString("\n")
   }
 
