@@ -13,6 +13,8 @@ android {
     minSdk = 16
     lint.targetSdk = 37
   }
+  // GPX R92 — the race and silence tests the three clients share
+  sourceSets { getByName("test") { kotlin.directories.add("../test-shared/kotlin") } }
   testOptions {
     unitTests.isReturnDefaultValues = true
   }

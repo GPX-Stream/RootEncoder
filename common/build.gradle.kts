@@ -47,3 +47,12 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.mockito.kotlin)
 }
+
+// GPX R92 — ClientDriftTest reads the three clients' sources, so an edit there runs it again
+tasks.withType<Test>().configureEach {
+    inputs.files(
+        "../rtmp/src/main/java/com/pedro/rtmp/rtmp/RtmpClient.kt",
+        "../srt/src/main/java/com/pedro/srt/srt/SrtClient.kt",
+        "../whip/src/main/java/com/pedro/whip/WhipClient.kt",
+    )
+}
