@@ -1930,6 +1930,13 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Tests.** Race and silence tests per client, before and after: RTMP 16 and 16, SRT 16 and 21, WHIP 19 and 24.
       Markers: `git grep -n "GPX R92"`.
 
+- [x] R93 — the camera's surface swap and session store are under `runningLock` (gpxstream-app #1026).
+      **What.** `Camera2ApiManager.prepareCamera` releases and stores the surface, and the session's
+      `onConfigured` checks the open generation and stores the session, under the lock a close takes. A session
+      configured after a close is closed and never started.
+      **Tests.** `Camera2ApiManagerOpenTest`. Not bench-verified.
+      Marker: `git grep -n "GPX R93"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated
