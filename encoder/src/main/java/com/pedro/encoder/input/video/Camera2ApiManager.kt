@@ -189,11 +189,15 @@ class Camera2ApiManager(context: Context) {
     fun prepareCamera(surfaceTexture: SurfaceTexture, width: Int, height: Int, fps: Int) {
         val optimalResolution = requiredSize ?: getOptimalResolution(Size(width, height), getCameraResolutions(facing))
         Log.i(TAG, "optimal resolution set to: " + optimalResolution.width + "x" + optimalResolution.height)
-        if (!isRunning) this.surfaceEncoder?.release()
         surfaceTexture.setDefaultBufferSize(optimalResolution.width, optimalResolution.height)
-        this.surfaceEncoder = Surface(surfaceTexture)
-        this.fps = fps
-        isPrepared = true
+        // GPX R93 — the old surface's release and the new one's store are one step against closeCamera, which takes
+        // and releases the surface under this lock.
+        synchronized(runningLock) {
+            if (!isRunning) this.surfaceEncoder?.release()
+            this.surfaceEncoder = Surface(surfaceTexture)
+            this.fps = fps
+            isPrepared = true
+        }
     }
 
     fun prepareCamera(surfaceTexture: SurfaceTexture, width: Int, height: Int, fps: Int, facing: Facing) {
@@ -208,9 +212,11 @@ class Camera2ApiManager(context: Context) {
     }
 
     fun prepareCamera(surface: Surface, fps: Int) {
-        this.surfaceEncoder = surface
-        this.fps = fps
-        isPrepared = true
+        synchronized(runningLock) { // GPX R93
+            this.surfaceEncoder = surface
+            this.fps = fps
+            isPrepared = true
+        }
     }
 
     // GPX R38 — the camera id travels with the callbacks so a listener can tell which camera reported.
@@ -231,8 +237,16 @@ class Camera2ApiManager(context: Context) {
                 listSurfaces,
                 generation,
                 tag,
-                onConfigured = {
-                    cameraCaptureSession = it
+                onConfigured = onConfigured@{
+                    // GPX R93 — the generation check and the store are one step against a close, which would
+                    // otherwise miss a session stored just after it and leave it held.
+                    val current = synchronized(runningLock) {
+                        (openGeneration.get() == generation).also { held -> if (held) cameraCaptureSession = it }
+                    }
+                    if (!current) {
+                        closeStaleSession(it, "Capture session configured after the attempt was abandoned")
+                        return@onConfigured
+                    }
                     try {
                         it.setRepeatingRequest(
                             captureRequest,
@@ -267,7 +281,7 @@ class Camera2ApiManager(context: Context) {
                         } catch (closeFault: Exception) {
                             Log.e(TAG, "failed to close the session that failed to start", closeFault)
                         }
-                        if (cameraCaptureSession === it) cameraCaptureSession = null
+                        synchronized(runningLock) { if (cameraCaptureSession === it) cameraCaptureSession = null } // GPX R93
                         failOpen(cameraDevice, generation, cameraId, verdict, "Create capture session failed: " + e.message)
                         Log.e(TAG, "Error", e)
                     }
