@@ -1937,6 +1937,14 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Tests.** `Camera2ApiManagerOpenTest`. Not bench-verified.
       Marker: `git grep -n "GPX R93"`.
 
+- [x] R94 — an open refused as busy says so when `openCamera` throws (gpxstream-app #1026).
+      **What.** `Camera2ApiManager` reported every thrown open as "Open camera <id> failed". A thrown
+      `CameraAccessException` with reason `CAMERA_IN_USE` or `MAX_CAMERAS_IN_USE` now reads as the device
+      callback's text, "Open camera failed: 1" or "2", so the app can tell a camera another client holds
+      from one that will not work.
+      **Tests.** `CameraBusyCodeTest`. Not bench-verified.
+      Marker: `git grep -n "GPX R94"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

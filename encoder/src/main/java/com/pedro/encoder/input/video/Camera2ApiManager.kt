@@ -21,6 +21,7 @@ import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
@@ -1274,7 +1275,7 @@ class Camera2ApiManager(context: Context) {
                 this.facing = if (CameraMetadata.LENS_FACING_FRONT == facing) Facing.FRONT else Facing.BACK
                 CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraChanged(this.facing) } // GPX R82
             } catch (e: Exception) {
-                CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraError(cameraId, "Open camera $cameraId failed") } // GPX R82
+                CameraOpenTag.withTag(tag) { cameraCallbacks?.onCameraError(cameraId, openFailureText(cameraId, e)) } // GPX R82
                 Log.e(TAG, "Error", e)
             }
         }
@@ -1566,6 +1567,23 @@ class Camera2ApiManager(context: Context) {
     }
 
     companion object {
+        /**
+         * GPX R94 — the text of an open that threw. A throw that says the camera is busy reads as the device
+         * callback's own report of it, "Open camera failed: <code>", so a consumer can tell a camera another
+         * client holds from one that will not work.
+         */
+        internal fun openFailureText(cameraId: String, fault: Exception): String {
+            val code = (fault as? CameraAccessException)?.let { busyErrorCode(it.reason) }
+            return if (code == null) "Open camera $cameraId failed" else "Open camera failed: $code"
+        }
+
+        /** GPX R94 — the device callback's code for a thrown reason that means busy, or null for any other. */
+        internal fun busyErrorCode(reason: Int): Int? = when (reason) {
+            CameraAccessException.CAMERA_IN_USE -> CameraDevice.StateCallback.ERROR_CAMERA_IN_USE
+            CameraAccessException.MAX_CAMERAS_IN_USE -> CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE
+            else -> null
+        }
+
         /**
          * GPX R41 — whether [cameraId] and [otherCameraId] can each be held open by their own
          * [Camera2ApiManager] instance at the same time (gpxstream-app issue #272, Decision 4's
