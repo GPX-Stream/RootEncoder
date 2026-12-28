@@ -1962,6 +1962,14 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Tests.** The existing `Camera2ApiManagerOpenTest`. Not bench-verified.
       Marker: `git grep -n "GPX R97"`.
 
+- [x] R98 — one encoder prepared again in place is written once per rule (gpxstream-app #1026, finding R6-3).
+      **What.** `StreamBase.reprepareInPlace` serves `applyVideoRecCodec`, `applyVideoStreamConfig` and
+      `applyVideoRecConfig`; `replayInPlace` serves `resetVideoEncoder` and the fault recovery; the portrait size
+      swap is `setGlStreamSize` and `setGlRecordSize`. The restart conditions stay with each caller. In the two
+      record paths a throw while removing the surface or stopping now clears the record codec claim too.
+      **Tests.** The existing `StreamBase` tests. Not bench-verified.
+      Marker: `git grep -n "GPX R98"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

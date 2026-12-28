@@ -306,11 +306,9 @@ abstract class StreamBase(
     if (videoResult) {
       if (differentRecordResolution) {
         //using different record resolution
-        if (rotation == 90 || rotation == 270) glInterface.setEncoderRecordSize(recordHeight, recordWidth)
-        else glInterface.setEncoderRecordSize(recordWidth, recordHeight)
+        setGlRecordSize(recordWidth, recordHeight, rotation)
       }
-      if (rotation == 90 || rotation == 270) glInterface.setEncoderSize(height, width)
-      else glInterface.setEncoderSize(width, height)
+      setGlStreamSize(width, height, rotation)
       val isPortrait = rotation == 90 || rotation == 270
       glInterface.setIsPortrait(isPortrait)
       glInterface.setCameraOrientation(if (rotation == 0) 270 else rotation - 90)
@@ -1113,20 +1111,10 @@ abstract class StreamBase(
    */
   fun resetVideoEncoder(): Boolean = synchronized(lifecycleLock) {
     // GPX R69 — see prepareVideo.
-    if (differentRecordResolution) {
-      glInterface.removeMediaCodecRecordSurface()
-      val result = videoEncoderRecord.reset()
-      // reset() is a replay -- stop, no-arg prepare, restart -- so it may only leave the claim alone
-      // or clear it, never set it. Same reasoning as prepareEncoders().
-      reconcileRecordCodecAfterReplay(result)
-      if (!result) return false
-      glInterface.addMediaCodecRecordSurface(videoEncoderRecord.inputSurface)
+    if (differentRecordResolution && !replayInPlace(RecoveredEncoder.RECORD_VIDEO, videoEncoderRecord)) {
+      return false
     }
-    glInterface.removeMediaCodecSurface()
-    val result = videoEncoder.reset()
-    if (!result) return false
-    glInterface.addMediaCodecSurface(videoEncoder.inputSurface)
-    return true
+    return replayInPlace(RecoveredEncoder.STREAM_VIDEO, videoEncoder)
   }
 
   /**
@@ -1199,12 +1187,7 @@ abstract class StreamBase(
         stopFaultedEncoder(which, encoder)
         report(EncoderRecoveryOutcome.GAVE_UP)
       } else {
-        detachEncoderSurface(which)
-        val restarted = encoder.reset()
-        // reset() is a replay; see reconcileRecordCodecAfterReplay.
-        if (which == RecoveredEncoder.RECORD_VIDEO) reconcileRecordCodecAfterReplay(restarted)
-        if (restarted) {
-          attachEncoderSurface(which)
+        if (replayInPlace(which, encoder)) {
           report(EncoderRecoveryOutcome.RESTARTED)
         } else {
           stopFaultedEncoder(which, encoder)
@@ -1218,6 +1201,56 @@ abstract class StreamBase(
       stopFaultedEncoder(which, encoder)
       report(EncoderRecoveryOutcome.RESTART_FAILED, t)
     }
+  }
+
+  /**
+   * GPX R98 — one encoder restarted as it was prepared: its surface is removed, it replays its last prepare and
+   * the new surface is added. False leaves it without a surface. [resetVideoEncoder] and the fault recovery.
+   */
+  private fun replayInPlace(which: RecoveredEncoder, encoder: BaseEncoder): Boolean {
+    detachEncoderSurface(which)
+    val restarted = encoder.reset()
+    // reset() is a replay -- stop, no-arg prepare, restart -- so it may only leave the record codec claim alone
+    // or clear it, never set it. Same reasoning as prepareEncoders().
+    if (which == RecoveredEncoder.RECORD_VIDEO) reconcileRecordCodecAfterReplay(restarted)
+    if (restarted) attachEncoderSurface(which)
+    return restarted
+  }
+
+  /**
+   * GPX R98 — one video encoder prepared again with new parameters while everything else keeps running: its
+   * surface is removed, it stops, [prepare] runs, and when [mustStartHere] it restarts and gets its new surface.
+   * False is [prepare] refusing: the encoder is left stopped with no surface.
+   *
+   * GPX R9 — stop(false), not stop(): it preserves the timestamp baseline, so a recording spanning the change keeps
+   * monotonic PTS and the two video encoders stay on one epoch. The prepare would stop() it anyway; this is what
+   * makes that stop non-resetting.
+   */
+  private fun reprepareInPlace(
+    which: RecoveredEncoder,
+    encoder: VideoEncoder,
+    mustStartHere: Boolean,
+    prepare: () -> Boolean,
+  ): Boolean {
+    detachEncoderSurface(which)
+    encoder.stop(false)
+    if (!prepare()) return false
+    if (mustStartHere) {
+      encoder.restart()
+      attachEncoderSurface(which)
+    }
+    return true
+  }
+
+  // GPX R98 — the graphics layer takes a portrait encoder's size the other way round.
+  private fun setGlStreamSize(width: Int, height: Int, rotation: Int) {
+    if (rotation == 90 || rotation == 270) glInterface.setEncoderSize(height, width)
+    else glInterface.setEncoderSize(width, height)
+  }
+
+  private fun setGlRecordSize(width: Int, height: Int, rotation: Int) {
+    if (rotation == 90 || rotation == 270) glInterface.setEncoderRecordSize(height, width)
+    else glInterface.setEncoderRecordSize(width, height)
   }
 
   // GPX R69 — see recoverEncoderLocked.
@@ -1441,13 +1474,6 @@ abstract class StreamBase(
     // currently running after a previously failed apply.
     val mustStartHere = wasRunning || isStreaming
 
-    glInterface.removeMediaCodecRecordSurface()
-    // GPX R9 — stop(false), not stop(): preserves the timestamp baseline so a recording spanning a
-    // codec
-    // change keeps monotonic PTS. prepareVideoEncoder() would stop() it anyway; this is what makes
-    // that stop non-resetting.
-    videoEncoderRecord.stop(false)
-
     // From here the encoder's codec no longer matches recordCodecPrepared, so every exit, including
     // an exception, must leave the claim correct. restart() reaches MediaCodec.start(), which
     // genuinely throws on this path: it brings up a second hardware video encoder while the stream
@@ -1458,20 +1484,19 @@ abstract class StreamBase(
     // match, take the label-only no-op branch, and write that codec's label over this codec's
     // bitstream, visible only in the written file.
     try {
-      videoEncoderRecord.type = codec
-      val prepared = videoEncoderRecord.prepareVideoEncoder(pair.profile, pair.level)
+      val prepared = reprepareInPlace(RecoveredEncoder.RECORD_VIDEO, videoEncoderRecord, mustStartHere) {
+        videoEncoderRecord.type = codec
+        videoEncoderRecord.prepareVideoEncoder(pair.profile, pair.level).also {
+          // A new prepare means a new negotiated format is coming; the old one describes the previous
+          // codec and would otherwise be replayed into a freshly installed record controller. Cleared on
+          // this branch only: clearing it on the no-op branch would starve a fresh controller of any
+          // format at all, because no second onOutputFormatChanged is coming.
+          if (it) lastVideoFormat = null
+        }
+      }
       if (!prepared) {
         recordCodecPrepared = null
         return false
-      }
-      // A new prepare means a new negotiated format is coming; the old one describes the previous
-      // codec and would otherwise be replayed into a freshly installed record controller. Cleared on
-      // this branch only: clearing it on the no-op branch would starve a fresh controller of any
-      // format at all, because no second onOutputFormatChanged is coming.
-      lastVideoFormat = null
-      if (mustStartHere) {
-        videoEncoderRecord.restart()
-        glInterface.addMediaCodecRecordSurface(videoEncoderRecord.inputSurface)
       }
       recordCodecPrepared = codec
       // Label last, so it is only advanced once the bitstream behind it exists.
@@ -1543,28 +1568,22 @@ abstract class StreamBase(
     // recording holds them), nothing else restarts this encoder — the applyVideoRecCodec rule,
     // mirrored to the stream side.
     val mustStartHere = wasRunning || sourcesRunning
-    glInterface.removeMediaCodecSurface()
-    // GPX R9's discipline: stop(false) preserves the timestamp baseline, so the record encoder's
-    // clock and this one stay on the same epoch when both feed one session later.
-    videoEncoder.stop(false)
-    // A new prepare means a new negotiated format is coming; the old one describes the previous
-    // configuration.
-    lastStreamVideoFormat = null
-    if (codec != null) videoEncoder.type = codec
-    val rotation = videoEncoder.rotation
-    val prepared = videoEncoder.prepareVideoEncoder(width, height, videoEncoder.fps, bitrate,
-      rotation, iFrameInterval, FormatVideoEncoder.SURFACE, profile, level)
-    if (!prepared) return false
-    if (rotation == 90 || rotation == 270) glInterface.setEncoderSize(height, width)
-    else glInterface.setEncoderSize(width, height)
-    // The protocol layer moves only once the bitstream behind it exists — setVideoCodec's
-    // label-last ordering.
-    if (codec != null) setVideoCodecImp(codec)
-    if (mustStartHere) {
-      videoEncoder.restart()
-      glInterface.addMediaCodecSurface(videoEncoder.inputSurface)
+    return reprepareInPlace(RecoveredEncoder.STREAM_VIDEO, videoEncoder, mustStartHere) {
+      // A new prepare means a new negotiated format is coming; the old one describes the previous
+      // configuration.
+      lastStreamVideoFormat = null
+      if (codec != null) videoEncoder.type = codec
+      val rotation = videoEncoder.rotation
+      val prepared = videoEncoder.prepareVideoEncoder(width, height, videoEncoder.fps, bitrate,
+        rotation, iFrameInterval, FormatVideoEncoder.SURFACE, profile, level)
+      if (prepared) {
+        setGlStreamSize(width, height, rotation)
+        // The protocol layer moves only once the bitstream behind it exists — setVideoCodec's
+        // label-last ordering.
+        if (codec != null) setVideoCodecImp(codec)
+      }
+      prepared
     }
-    return true
   }
 
   /**
@@ -1614,30 +1633,27 @@ abstract class StreamBase(
     // The applyVideoRecCodec rule: while streaming, startRecord's startSources() is a no-op, so
     // this is the only site that can restart and re-attach the record encoder.
     val mustStartHere = wasRunning || isStreaming
-    glInterface.removeMediaCodecRecordSurface()
-    // GPX R9 — stop(false) preserves the timestamp baseline across the re-prepare.
-    videoEncoderRecord.stop(false)
     // From here the encoder no longer matches recordCodecPrepared; every exit must leave the
     // claim correct (the applyVideoRecCodec reasoning — clearing is the safe direction).
     try {
-      videoEncoderRecord.setTryForceVBRBitrateMode(forceRecordVbr)
-      if (recordCodec != null) videoEncoderRecord.type = recordCodec
-      val rotation = videoEncoderRecord.rotation
-      val prepared = videoEncoderRecord.prepareVideoEncoder(recordWidth, recordHeight,
-        videoEncoderRecord.fps, recordBitrate, rotation, iFrameInterval,
-        FormatVideoEncoder.SURFACE, recordProfile, recordLevel)
+      val prepared = reprepareInPlace(RecoveredEncoder.RECORD_VIDEO, videoEncoderRecord, mustStartHere) {
+        videoEncoderRecord.setTryForceVBRBitrateMode(forceRecordVbr)
+        if (recordCodec != null) videoEncoderRecord.type = recordCodec
+        val rotation = videoEncoderRecord.rotation
+        val prepared = videoEncoderRecord.prepareVideoEncoder(recordWidth, recordHeight,
+          videoEncoderRecord.fps, recordBitrate, rotation, iFrameInterval,
+          FormatVideoEncoder.SURFACE, recordProfile, recordLevel)
+        if (prepared) {
+          // A new prepare means a new negotiated format is coming; the old one describes the
+          // previous configuration and would otherwise be replayed into a fresh record controller.
+          lastVideoFormat = null
+          setGlRecordSize(recordWidth, recordHeight, rotation)
+        }
+        prepared
+      }
       if (!prepared) {
         recordCodecPrepared = null
         return false
-      }
-      // A new prepare means a new negotiated format is coming; the old one describes the
-      // previous configuration and would otherwise be replayed into a fresh record controller.
-      lastVideoFormat = null
-      if (rotation == 90 || rotation == 270) glInterface.setEncoderRecordSize(recordHeight, recordWidth)
-      else glInterface.setEncoderRecordSize(recordWidth, recordHeight)
-      if (mustStartHere) {
-        videoEncoderRecord.restart()
-        glInterface.addMediaCodecRecordSurface(videoEncoderRecord.inputSurface)
       }
       // This site applies the codec together with a profile and level derived for it, so it may
       // set the claim (see recordCodecPrepared's KDoc).
