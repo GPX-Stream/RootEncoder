@@ -18,7 +18,7 @@ import java.net.NetworkInterface
  * GPX R68 — a received datagram reports its sender as a numeric address. The WHIP source filter (R53)
  * compares that text with the remote candidate's IP, so a host name there drops the datagram. The
  * difference only shows for an address that resolves to a name, so the tests run on a local IPv4
- * address that does, and are skipped on a machine that has none.
+ * address that does and that receives what it sends itself, and are skipped on a machine that has none.
  */
 class UdpStreamSocketSenderHostTest {
 
@@ -34,7 +34,7 @@ class UdpStreamSocketSenderHostTest {
 
   private fun assertSenderHostIsNumeric(create: (String, Int) -> UdpStreamSocket) = runBlocking {
     val local = namedLocalAddress()
-    assumeTrue("no local IPv4 address resolves to a name", local != null)
+    assumeTrue("no local IPv4 address resolves to a name and receives its own datagrams", local != null)
     val address = local!!
     val ip = address.hostAddress!!
     // bind() takes the port it is given and does not report an ephemeral one, so pick a free port first
@@ -54,11 +54,22 @@ class UdpStreamSocketSenderHostTest {
     }
   }
 
-  /** A local IPv4 address whose reverse lookup gives a name. A fresh instance, so no name is cached. */
+  /**
+   * A local IPv4 address whose reverse lookup gives a name and that delivers a datagram to itself (some
+   * interfaces drop their own). A fresh instance, so no name is cached.
+   */
   private fun namedLocalAddress(): InetAddress? = NetworkInterface.getNetworkInterfaces().toList()
     .filter { it.isUp }
     .flatMap { it.inetAddresses.toList() }
     .filter { it is Inet4Address && !it.isLinkLocalAddress }
-    .firstOrNull { InetAddress.getByAddress(it.address).hostName != it.hostAddress }
+    .firstOrNull { InetAddress.getByAddress(it.address).hostName != it.hostAddress && receivesItsOwn(it) }
     ?.let { InetAddress.getByAddress(it.address) }
+
+  private fun receivesItsOwn(address: InetAddress): Boolean = runCatching {
+    DatagramSocket(0, address).use { socket ->
+      socket.soTimeout = 1_000
+      socket.send(DatagramPacket(byteArrayOf(1), 1, address, socket.localPort))
+      socket.receive(DatagramPacket(ByteArray(1), 1))
+    }
+  }.isSuccess
 }
