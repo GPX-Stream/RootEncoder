@@ -312,7 +312,7 @@ class Camera2ApiManager(context: Context) {
         verdict.fail {
             val held = synchronized(runningLock) {
                 (openGeneration.get() == generation && this.cameraDevice === cameraDevice).also {
-                    // Its caller has closed the session already, so nothing taken here is closed by it.
+                    // No session is left to close here: its caller closed it, or none was made.
                     if (it) takeHeld()
                 }
             }

@@ -768,7 +768,7 @@ class SrtClient(private val connectChecker: ConnectChecker) {
   /**
    * GPX R7 — milliseconds since the last inbound packet was read, or -1 when not streaming or
    * not yet established (GPX R60: a new connect clears the previous reading, so -1 holds from
-   * connect start until the handshake completes). This client only exposes the reading, as
+   * connect start until the handshake completes, and through a retry's backoff, GPX R95). This client only exposes the reading, as
    * the WHIP client does (R42); it fails no connection on silence, the consumer judges it.
    * On a responding link this stays near zero, because SRT sends ACK and
    * KeepAlive control packets sub-second at any latency, and it grows once the server stops

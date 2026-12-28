@@ -566,7 +566,7 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       count cannot show that the feedback has stopped. `StreamBaseClient.getInboundSilenceMs()`
       (R7) therefore returned its -1 stub for WHIP, so the consumer's liveness watchdog could
       only see local bytes leaving the device, never whether the ingest was still receiving them.
-      - New `whip/src/main/java/com/pedro/whip/utils/InboundSilenceTracker.kt`: the time of the
+      - New `whip/src/main/java/com/pedro/whip/utils/InboundSilenceTracker.kt` (moved to `common/src/main/java/com/pedro/common/` by R95): the time of the
         last inbound media-plane packet, on `TimeUtils.getCurrentTimeMillis()` (elapsed realtime,
         so a wall-clock change cannot fake a silence — unlike R7's `System.currentTimeMillis()`).
       - `WhipClient`: stamps the tracker beside `mediaPlaneIn`'s increment in `handleMessages`
@@ -1967,7 +1967,9 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       `applyVideoRecConfig`; `replayInPlace` serves `resetVideoEncoder` and the fault recovery; the portrait size
       swap is `setGlStreamSize` and `setGlRecordSize`. The restart conditions stay with each caller. In the two
       record paths a throw while removing the surface or stopping now clears the record codec claim too.
-      **Tests.** The existing `StreamBase` tests. Not bench-verified.
+      **Tests.** `StreamBaseReprepareTest` (the order of the surface, stop and restart, a refused prepare, and the
+      record encoder's failed replay), `StreamBaseEncoderRecoveryTest` and `StreamBaseTimestampOriginTest`. The
+      record codec claim has no test of its own. Not bench-verified.
       Marker: `git grep -n "GPX R98"`.
 
 ## Correction to R14's scope
