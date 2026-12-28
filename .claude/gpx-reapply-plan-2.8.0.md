@@ -1952,6 +1952,16 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Tests.** `InboundSilenceContract` now requires -1 through a backoff from both clients.
       Marker: `git grep -n "GPX R95"`.
 
+- [x] R96 — one bounded wait on the graphics thread (gpxstream-app #1026, finding R6-6).
+      **What.** `GlStreamInterface.awaitGl` replaces the three hand-written waits. The messages are unchanged.
+      Marker: `git grep -n "GPX R96"`.
+
+- [x] R97 — one place takes the camera out under the lock (gpxstream-app #1026, finding R6-7).
+      **What.** `Camera2ApiManager.takeHeld` and `closeHeld` serve `openCameraId`, `reOpen`, `closeCamera` and
+      `failOpen`. Each keeps its own generation move. No behaviour change.
+      **Tests.** The existing `Camera2ApiManagerOpenTest`. Not bench-verified.
+      Marker: `git grep -n "GPX R97"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

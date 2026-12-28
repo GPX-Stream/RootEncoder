@@ -312,11 +312,8 @@ class Camera2ApiManager(context: Context) {
         verdict.fail {
             val held = synchronized(runningLock) {
                 (openGeneration.get() == generation && this.cameraDevice === cameraDevice).also {
-                    if (it) {
-                        this.cameraDevice = null
-                        cameraCaptureSession = null
-                        isRunning = false
-                    }
+                    // Its caller has closed the session already, so nothing taken here is closed by it.
+                    if (it) takeHeld()
                 }
             }
             if (!held) {
@@ -1118,23 +1115,14 @@ class Camera2ApiManager(context: Context) {
         this.cameraId = cameraId
         // GPX R88 — the prepared check, the claim and taking a device still held are one step against
         // closeCamera and a reopen. Left in place, a held device would be assigned over and never closed.
-        val device: CameraDevice?
-        val session: CameraCaptureSession?
+        val held: Held
         val generation: Long
         synchronized(runningLock) {
             if (!isPrepared) throw IllegalStateException("You need prepare camera before open it")
-            device = cameraDevice
-            cameraDevice = null
-            session = cameraCaptureSession
-            cameraCaptureSession = null
-            isRunning = false
+            held = takeHeld()
             generation = openGeneration.incrementAndGet()
         }
-        if (device != null) {
-            resetControls()
-            session?.close()
-            device.close()
-        }
+        if (held.device != null) closeHeld(held)
         openClaimed(cameraId, generation)
     }
 
@@ -1302,24 +1290,17 @@ class Camera2ApiManager(context: Context) {
     // after it moves the generation and the new open does nothing. [startedFor] is the generation of
     // an open retrying itself: a close or a later open since then ends the retry.
     private fun reOpen(cameraId: String, startedFor: Long?) {
-        val device: CameraDevice
-        val session: CameraCaptureSession?
+        val held: Held
         val generation: Long
         synchronized(runningLock) {
             if (startedFor != null && openGeneration.get() != startedFor) return
-            device = cameraDevice ?: return
-            if (surfaceEncoder == null) return
-            cameraDevice = null
-            session = cameraCaptureSession
-            cameraCaptureSession = null
-            isRunning = false
+            if (cameraDevice == null || surfaceEncoder == null) return
+            held = takeHeld()
             isPrepared = true
             this.cameraId = cameraId
             generation = openGeneration.incrementAndGet()
         }
-        resetControls()
-        session?.close()
-        device.close()
+        closeHeld(held)
         openClaimed(cameraId, generation)
     }
 
@@ -1404,27 +1385,40 @@ class Camera2ApiManager(context: Context) {
         // open sees the move, and the device taken here is the one to close.
         // GPX R88 — the flags and the surface change in the same step, so nothing opens in between
         // and no reopen is handed a surface this close releases. The platform closes run outside it.
-        val device: CameraDevice?
-        val session: CameraCaptureSession?
+        val held: Held
         var surface: Surface? = null
         synchronized(runningLock) {
             openGeneration.incrementAndGet()
-            device = cameraDevice
-            cameraDevice = null
-            session = cameraCaptureSession
-            cameraCaptureSession = null
+            held = takeHeld()
             if (resetSurface) {
                 surface = surfaceEncoder
                 surfaceEncoder = null
                 builderInputSurface = null
             }
             isPrepared = false
-            isRunning = false
         }
-        resetControls()
-        session?.close()
-        device?.close() // GPX R82
+        closeHeld(held) // GPX R82
         surface?.release()
+    }
+
+    private class Held(val device: CameraDevice?, val session: CameraCaptureSession?)
+
+    /**
+     * GPX R97 — takes the camera out: no device or session is held or running afterwards. Call it under
+     * `runningLock`, and close what it returns outside it ([closeHeld]).
+     */
+    private fun takeHeld(): Held {
+        val held = Held(cameraDevice, cameraCaptureSession)
+        cameraDevice = null
+        cameraCaptureSession = null
+        isRunning = false
+        return held
+    }
+
+    private fun closeHeld(held: Held) {
+        resetControls()
+        held.session?.close()
+        held.device?.close()
     }
 
     private fun resetControls() {
