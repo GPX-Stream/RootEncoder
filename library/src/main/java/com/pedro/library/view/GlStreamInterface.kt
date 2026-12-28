@@ -263,22 +263,29 @@ class GlStreamInterface(private val context: Context): OnFrameAvailableListener,
         mainRender.initSecondarySource(context)
       }
     }
+    awaitGl(
+      task, SECONDARY_SOURCE_INIT_AWAIT_MS,
+      timedOut = "GlStreamInterface: secondary source GL init did not complete within " +
+        "${SECONDARY_SOURCE_INIT_AWAIT_MS}ms",
+      failed = "GlStreamInterface: secondary source GL init failed",
+      interrupted = "GlStreamInterface: interrupted waiting for secondary source GL init"
+    )
+  }
+
+  /**
+   * GPX R96 — the one bounded wait on a graphics-thread task: a timeout, a failure or an interrupt comes out as an
+   * [IllegalStateException] with that case's message.
+   */
+  private fun awaitGl(task: Future<*>, limitMs: Long, timedOut: String, failed: String, interrupted: String) {
     try {
-      task.get(SECONDARY_SOURCE_INIT_AWAIT_MS, TimeUnit.MILLISECONDS)
+      task.get(limitMs, TimeUnit.MILLISECONDS)
     } catch (e: TimeoutException) {
-      throw IllegalStateException(
-        "GlStreamInterface: secondary source GL init did not complete within " +
-          "${SECONDARY_SOURCE_INIT_AWAIT_MS}ms", e
-      )
+      throw IllegalStateException(timedOut, e)
     } catch (e: ExecutionException) {
-      throw IllegalStateException(
-        "GlStreamInterface: secondary source GL init failed", e.cause ?: e
-      )
+      throw IllegalStateException(failed, e.cause ?: e)
     } catch (e: InterruptedException) {
       Thread.currentThread().interrupt()
-      throw IllegalStateException(
-        "GlStreamInterface: interrupted waiting for secondary source GL init", e
-      )
+      throw IllegalStateException(interrupted, e)
     }
   }
 
@@ -358,26 +365,15 @@ class GlStreamInterface(private val context: Context): OnFrameAvailableListener,
     // called unconditionally, not only when the task is unfinished, so an already-failed release is
     // not skipped. Retrying belongs to the caller, not here.
     pendingRelease?.let { release ->
-      try {
-        release.get(STOP_RELEASE_AWAIT_MS, TimeUnit.MILLISECONDS)
-      } catch (e: TimeoutException) {
-        throw IllegalStateException(
-          "GlStreamInterface.start(): prior stop() release did not complete within " +
-            "${STOP_RELEASE_AWAIT_MS}ms; refusing to reuse shared GL state. Caller must retry " +
-            "the whole start operation.", e
-        )
-      } catch (e: ExecutionException) {
-        throw IllegalStateException(
-          "GlStreamInterface.start(): prior stop() release failed; refusing to reuse shared GL state.",
-          e.cause ?: e
-        )
-      } catch (e: InterruptedException) {
-        Thread.currentThread().interrupt()
-        throw IllegalStateException(
-          "GlStreamInterface.start(): interrupted waiting for prior stop() release; refusing to " +
-            "reuse shared GL state.", e
-        )
-      }
+      awaitGl(
+        release, STOP_RELEASE_AWAIT_MS,
+        timedOut = "GlStreamInterface.start(): prior stop() release did not complete within " +
+          "${STOP_RELEASE_AWAIT_MS}ms; refusing to reuse shared GL state. Caller must retry " +
+          "the whole start operation.",
+        failed = "GlStreamInterface.start(): prior stop() release failed; refusing to reuse shared GL state.",
+        interrupted = "GlStreamInterface.start(): interrupted waiting for prior stop() release; refusing to " +
+          "reuse shared GL state."
+      )
     }
     pendingRelease = null
     glTimestamp.reset()
@@ -418,23 +414,13 @@ class GlStreamInterface(private val context: Context): OnFrameAvailableListener,
       forceRender.start(forceRenderCallback)
     }
     initTask?.let { task ->
-      try {
-        task.get(START_INIT_AWAIT_MS, TimeUnit.MILLISECONDS)
-      } catch (e: TimeoutException) {
-        throw IllegalStateException(
-          "GlStreamInterface.start(): GL init did not complete within ${START_INIT_AWAIT_MS}ms; " +
-            "surfaceTexture is not safe to read yet.", e
-        )
-      } catch (e: ExecutionException) {
-        throw IllegalStateException(
-          "GlStreamInterface.start(): GL init failed.", e.cause ?: e
-        )
-      } catch (e: InterruptedException) {
-        Thread.currentThread().interrupt()
-        throw IllegalStateException(
-          "GlStreamInterface.start(): interrupted waiting for GL init.", e
-        )
-      }
+      awaitGl(
+        task, START_INIT_AWAIT_MS,
+        timedOut = "GlStreamInterface.start(): GL init did not complete within ${START_INIT_AWAIT_MS}ms; " +
+          "surfaceTexture is not safe to read yet.",
+        failed = "GlStreamInterface.start(): GL init failed.",
+        interrupted = "GlStreamInterface.start(): interrupted waiting for GL init."
+      )
     }
   }
 

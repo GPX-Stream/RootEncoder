@@ -25,7 +25,7 @@ import com.pedro.whip.dtls.DtlsServerConnection
 import com.pedro.whip.dtls.DtlsTransport
 import com.pedro.whip.dtls.SrtpKeys
 import com.pedro.whip.utils.RtcpNackReader
-import com.pedro.whip.utils.InboundSilenceTracker
+import com.pedro.common.InboundSilenceTracker
 import com.pedro.whip.utils.Network
 import com.pedro.whip.utils.readFrom
 import com.pedro.whip.utils.ReceiveLoop

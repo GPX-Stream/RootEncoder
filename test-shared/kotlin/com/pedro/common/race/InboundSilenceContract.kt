@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * GPX R42, R60 — the one contract of the inbound-silence reading, for the clients that have one (SRT, WHIP;
  * RTMP has none): -1 until a session is established, grows while the peer sends nothing, starts again with a
- * new connect. What a retry's backoff reads differs and each client states its own.
+ * new connect, and is -1 again through a retry's backoff.
  */
 abstract class InboundSilenceContract<C : Any> : ConnectStopRaceContract<C>() {
 
@@ -19,9 +19,6 @@ abstract class InboundSilenceContract<C : Any> : ConnectStopRaceContract<C>() {
 
   /** Points the client's silence clock at [now]. */
   protected abstract fun useClock(client: C, now: () -> Long)
-
-  /** Whether a retry's backoff still answers a number from the old session, and not -1. */
-  protected abstract val backoffKeepsAReading: Boolean
 
   private val offsetMs = AtomicLong(0)
 
@@ -94,7 +91,7 @@ abstract class InboundSilenceContract<C : Any> : ConnectStopRaceContract<C>() {
   }
 
   @Test
-  fun `a retry backoff reads what this client reads today`() {
+  fun `a retry backoff does not read the old session`() {
     val client = clocked(GatedChecker().apply { releaseSuccess.countDown() })
     try {
       established(client)
@@ -102,8 +99,7 @@ abstract class InboundSilenceContract<C : Any> : ConnectStopRaceContract<C>() {
       val before = field(client, "scope")
       reconnect(client, 5_000)
       waitUntil("the retry's teardown ended") { field(client, "scope") !== before }
-      val read = silence(client)
-      if (backoffKeepsAReading) assertTrue("$read", read >= 0) else assertEquals(-1L, read)
+      assertEquals(-1L, silence(client))
     } finally {
       stopAndWait(client)
       stopLeakedSender(client)

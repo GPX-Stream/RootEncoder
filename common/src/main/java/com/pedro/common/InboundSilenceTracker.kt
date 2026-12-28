@@ -14,18 +14,17 @@
  * limitations under the License.
  */
 
-package com.pedro.whip.utils
-
-import com.pedro.common.TimeUtils
+package com.pedro.common
 
 /**
- * GPX R42 — how long the WHIP server has gone without sending a media-plane packet back.
+ * GPX R42, R95 — how long the server has gone without sending anything back, for the clients that judge a
+ * link by it (SRT, WHIP).
  *
- * A send-only publisher never consumes what the server sends on the media plane, but it still
- * receives the server's RTCP: its receiver reports on the stream. Their arrival shows the ingest
- * is actually receiving the media, which an outbound byte counter cannot show — a socket keeps
- * accepting sends while the far end has stopped relaying. STUN binding traffic is deliberately not
- * counted here: it proves only that the ICE session is held, not that media is arriving.
+ * What the server sends back shows it is actually receiving, which an outbound byte counter cannot show: a
+ * socket keeps accepting sends while the far end has stopped. SRT counts every packet read (ACK and KeepAlive
+ * arrive sub-second at any latency, and reading them does not depend on ICMP). WHIP counts the server's media
+ * plane RTCP, its receiver reports on the stream; STUN binding traffic is deliberately not counted, because it
+ * proves only that the ICE session is held.
  *
  * The clock is [TimeUtils.getCurrentTimeMillis] (elapsed realtime, monotonic), so a wall-clock
  * adjustment on the device cannot fake or hide a silence. [nowMs] is a parameter only so tests
@@ -45,7 +44,7 @@ class InboundSilenceTracker(private val nowMs: () -> Long = { TimeUtils.getCurre
     lastInboundMs = nowMs()
   }
 
-  /** Records one inbound media-plane packet. */
+  /** Records one inbound packet. */
   fun onInbound() {
     lastInboundMs = nowMs()
   }
@@ -55,6 +54,6 @@ class InboundSilenceTracker(private val nowMs: () -> Long = { TimeUtils.getCurre
     lastInboundMs = null
   }
 
-  /** Milliseconds since the last inbound media-plane packet (or [start]), or -1 before [start]. */
+  /** Milliseconds since the last inbound packet (or [start]), or -1 before [start]. */
   fun silenceMs(): Long = lastInboundMs?.let { nowMs() - it } ?: -1L
 }

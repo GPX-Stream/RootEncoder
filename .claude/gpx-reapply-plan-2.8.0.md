@@ -566,7 +566,7 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       count cannot show that the feedback has stopped. `StreamBaseClient.getInboundSilenceMs()`
       (R7) therefore returned its -1 stub for WHIP, so the consumer's liveness watchdog could
       only see local bytes leaving the device, never whether the ingest was still receiving them.
-      - New `whip/src/main/java/com/pedro/whip/utils/InboundSilenceTracker.kt`: the time of the
+      - New `whip/src/main/java/com/pedro/whip/utils/InboundSilenceTracker.kt` (moved to `common/src/main/java/com/pedro/common/` by R95): the time of the
         last inbound media-plane packet, on `TimeUtils.getCurrentTimeMillis()` (elapsed realtime,
         so a wall-clock change cannot fake a silence — unlike R7's `System.currentTimeMillis()`).
       - `WhipClient`: stamps the tracker beside `mediaPlaneIn`'s increment in `handleMessages`
@@ -1944,6 +1944,34 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       from one that will not work.
       **Tests.** `CameraBusyCodeTest`. Not bench-verified.
       Marker: `git grep -n "GPX R94"`.
+
+- [x] R95 — one inbound-silence reading for SRT and WHIP (gpxstream-app #1026, finding R6-2).
+      **What.** `InboundSilenceTracker` moves from `whip` to `common`, and `SrtClient` uses it in place of its own
+      field. SRT now clears the reading in its teardown as WHIP does, so a retry's backoff answers -1 and not the
+      old session's silence. The app does not use the fork's retry.
+      **Tests.** `InboundSilenceContract` now requires -1 through a backoff from both clients.
+      Marker: `git grep -n "GPX R95"`.
+
+- [x] R96 — one bounded wait on the graphics thread (gpxstream-app #1026, finding R6-6).
+      **What.** `GlStreamInterface.awaitGl` replaces the three hand-written waits. The messages are unchanged.
+      Marker: `git grep -n "GPX R96"`.
+
+- [x] R97 — one place takes the camera out under the lock (gpxstream-app #1026, finding R6-7).
+      **What.** `Camera2ApiManager.takeHeld` and `closeHeld` serve `openCameraId`, `reOpen`, `closeCamera` and
+      `failOpen`. Each keeps its own generation move. No behaviour change.
+      **Tests.** The existing `Camera2ApiManagerOpenTest`. Not bench-verified.
+      Marker: `git grep -n "GPX R97"`.
+
+- [x] R98 — one encoder prepared again in place is written once per rule (gpxstream-app #1026, finding R6-3).
+      **What.** `StreamBase.reprepareInPlace` serves `applyVideoRecCodec`, `applyVideoStreamConfig` and
+      `applyVideoRecConfig`; `replayInPlace` serves `resetVideoEncoder` and the fault recovery; the portrait size
+      swap is `setGlStreamSize` and `setGlRecordSize`. The restart conditions stay with each caller. In the two
+      record paths a throw while removing the surface or stopping now clears the record codec claim too.
+      **Tests.** `StreamBaseReprepareTest` (the order of the surface, stop and restart, a refused prepare, and the
+      record encoder's failed replay), `StreamBaseEncoderRecoveryTest` and `StreamBaseTimestampOriginTest`. The
+      order test covers the stream side. The record side's surface order, size and codec claim, and
+      `applyVideoRecCodec`, have no test of their own. Not bench-verified.
+      Marker: `git grep -n "GPX R98"`.
 
 ## Correction to R14's scope
 
