@@ -1969,7 +1969,8 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       record paths a throw while removing the surface or stopping now clears the record codec claim too.
       **Tests.** `StreamBaseReprepareTest` (the order of the surface, stop and restart, a refused prepare, and the
       record encoder's failed replay), `StreamBaseEncoderRecoveryTest` and `StreamBaseTimestampOriginTest`. The
-      record codec claim has no test of its own. Not bench-verified.
+      order test covers the stream side. The record side's surface order, size and codec claim, and
+      `applyVideoRecCodec`, have no test of their own. Not bench-verified.
       Marker: `git grep -n "GPX R98"`.
 
 ## Correction to R14's scope
