@@ -21,6 +21,7 @@ import android.util.Log
 import com.pedro.common.AudioCodec
 import com.pedro.common.ConnectChecker
 import com.pedro.common.ConnectionFailed
+import com.pedro.common.InboundSilenceTracker
 import com.pedro.common.UrlParser
 import com.pedro.common.VideoCodec
 import com.pedro.common.base.ConnectGate
@@ -124,14 +125,10 @@ class SrtClient(private val connectChecker: ConnectChecker) {
   // reading the consumer judges, a backward step hid a real one. A var only so tests can drive time.
   internal var nowMs: () -> Long = { TimeUtils.getCurrentTimeMillis() }
 
-  // GPX R7 — time (on [nowMs]) the last packet was read, 0 from connect start until the handshake completes. A silent UDP
-  // blackhole keeps sendto() succeeding, so the outbound byte counter keeps climbing while the
-  // server stops responding and nothing reports a failure. This reads SRT's own control traffic
-  // (ACK and KeepAlive arrive sub-second at any latency) rather than ICMP, so a firewall that
-  // drops ICMP does not blind it. GPX R60 — only the reading: this client no longer judges it, the
-  // consumer reads [getInboundSilenceMs] and decides.
-  @Volatile
-  private var lastInboundMs = 0L
+  // GPX R7 — a silent UDP blackhole keeps sendto() succeeding, so the outbound byte counter keeps climbing while
+  // the server has stopped responding and nothing reports a failure. GPX R60 — only the reading: this client does
+  // not judge it, the consumer reads [getInboundSilenceMs] and decides. GPX R95 — the reading is the shared one.
+  private val inboundSilence = InboundSilenceTracker { nowMs() }
 
   private var serverSilenceTimeoutMs = 0L
   @Volatile
@@ -298,7 +295,7 @@ class SrtClient(private val connectChecker: ConnectChecker) {
     if (!isStreaming || isRetry) {
       // GPX R60 — a new connection starts with no reading, so a reused client reports -1 from
       // getInboundSilenceMs() until its own handshake completes, never the last connection's silence.
-      lastInboundMs = 0L
+      inboundSilence.reset()
       isStreaming = true
       val gen = gate.generation
 
@@ -424,7 +421,7 @@ class SrtClient(private val connectChecker: ConnectChecker) {
             if (!gate.isCurrent(gen)) return@launch
             srtSender.socket = socket
             srtSender.start()
-            lastInboundMs = nowMs()
+            inboundSilence.start()
             handleServerPackets(this@launch, gen)
           }
         }.exceptionOrNull()
@@ -579,6 +576,9 @@ class SrtClient(private val connectChecker: ConnectChecker) {
     // a sender it stopped, and a client that was never streaming keeps the stream info and the
     // Mpeg2TsService the caller set.
     srtSender.stop(false)
+    // GPX R95 — cleared on a stop and on a retry's teardown, after the connect job that reads has ended. isStreaming
+    // stays true through a retry, so without this the retry window would report the old session's silence.
+    inboundSilence.reset()
   }
 
   fun reConnect(delay: Long) {
@@ -649,7 +649,7 @@ class SrtClient(private val connectChecker: ConnectChecker) {
   private suspend fun handleMessages() {
     val responseBufferConclusion = socket?.readBuffer() ?: throw IOException("read buffer failed, socket disconnected")
     // GPX R7 — a packet arrived, so the server is responding. Reset the silence timer.
-    lastInboundMs = nowMs()
+    inboundSilence.onInbound()
     when(val srtPacket = SrtPacket.getSrtPacket(responseBufferConclusion)) {
       is DataPacket -> {
         //ignore
@@ -776,7 +776,7 @@ class SrtClient(private val connectChecker: ConnectChecker) {
    * into a blackhole.
    */
   fun getInboundSilenceMs(): Long =
-    if (!isStreaming || lastInboundMs == 0L) -1L else nowMs() - lastInboundMs
+    if (!isStreaming) -1L else inboundSilence.silenceMs()
 
   /**
    * @param factor values from 0.1f to 1f

@@ -1945,6 +1945,13 @@ tags, same counts — so no patch was silently dropped by an auto-resolved hunk.
       **Tests.** `CameraBusyCodeTest`. Not bench-verified.
       Marker: `git grep -n "GPX R94"`.
 
+- [x] R95 — one inbound-silence reading for SRT and WHIP (gpxstream-app #1026, finding R6-2).
+      **What.** `InboundSilenceTracker` moves from `whip` to `common`, and `SrtClient` uses it in place of its own
+      field. SRT now clears the reading in its teardown as WHIP does, so a retry's backoff answers -1 and not the
+      old session's silence. The app does not use the fork's retry.
+      **Tests.** `InboundSilenceContract` now requires -1 through a backoff from both clients.
+      Marker: `git grep -n "GPX R95"`.
+
 ## Correction to R14's scope
 
 The original item list described R14 from the old branch's commit titles, which overstated

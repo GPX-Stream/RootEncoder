@@ -20,7 +20,7 @@ import com.pedro.common.ConnectChecker
 import com.pedro.common.socket.base.UdpPacket
 import com.pedro.common.socket.base.UdpStreamSocket
 import com.pedro.whip.dtls.DtlsTransport
-import com.pedro.whip.utils.InboundSilenceTracker
+import com.pedro.common.InboundSilenceTracker
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals

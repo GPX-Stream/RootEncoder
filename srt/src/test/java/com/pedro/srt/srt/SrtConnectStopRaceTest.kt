@@ -75,5 +75,4 @@ class SrtConnectStopRaceTest : InboundSilenceContract<SrtClient>() {
   override fun useClock(client: SrtClient, now: () -> Long) { client.nowMs = now }
   // finding R6-2: a reading of the old session is still answered while a retry waits. It is not always the whole
   // silence: a read that returns during the teardown can stamp it again.
-  override val backoffKeepsAReading = true
 }
